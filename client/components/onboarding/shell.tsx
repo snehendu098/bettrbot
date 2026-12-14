@@ -3,13 +3,11 @@
 import { ArrowLeft, ArrowRight, ChevronLeft } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { cn } from "cn";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Logo } from "@/components/logo";
+import { CHARS, css, dot, type RGB, SCENES } from "@/components/onboarding/scene";
 import { ThemeToggle } from "@/components/theme-toggle";
-
-/** Drop the real image at public/onboarding/hero.jpg, then set this to "/onboarding/hero.jpg". */
-const HERO_IMAGE: string | null = null;
 
 const SLIDES = [
   { title: "Tweet a trade. bettr buys it from your wallet.", cmd: "@bettrbot0 s b BONK 0.1", caption: "Spot", sub: "Any Solana token, swapped in seconds" },
@@ -59,6 +57,85 @@ function StepIndicator({ step, reach, onSelect }: { step: number; reach: number;
   );
 }
 
+const CELL_W = 7;
+const CELL_H = 10;
+
+/** A pointillist scene per slide in coloured ASCII, filling its parent. Dots keep re-dabbing; a new slide dissolves in. */
+function AsciiScene({ index }: { index: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const reduce = useReducedMotion();
+  // The effect below owns drawing; this hands it a new scene without restarting it.
+  const show = useRef<(i: number) => void>(() => {});
+
+  useEffect(() => {
+    const canvas = ref.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    let cols = 0;
+    let rows = 0;
+    let bases: RGB[] = [];
+    let current = index;
+    let queue: number[] = []; // cells still showing the previous scene
+    const dab = (i: number) => {
+      const b = bases[i];
+      const x = (i % cols) * CELL_W;
+      const y = Math.floor(i / cols) * CELL_H;
+      ctx.fillStyle = css(b, 0.5);
+      ctx.fillRect(x, y, CELL_W, CELL_H);
+      ctx.fillStyle = css(dot(b, Math.random(), Math.random()));
+      ctx.fillText(CHARS[Math.floor(Math.random() * CHARS.length)], x + CELL_W / 2, y + CELL_H / 2);
+    };
+    const paint = () => {
+      const scene = SCENES[current];
+      bases = Array.from({ length: cols * rows }, (_, i) => scene((i % cols) / cols, Math.floor(i / cols) / rows));
+    };
+    const layout = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const { width, height } = canvas.getBoundingClientRect();
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.font = `bold ${CELL_H}px ui-monospace, monospace`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      cols = Math.ceil(width / CELL_W);
+      rows = Math.ceil(height / CELL_H);
+      paint();
+      queue = [];
+      for (let i = 0; i < bases.length; i++) dab(i);
+    };
+    show.current = (i) => {
+      current = i;
+      paint();
+      if (reduce) {
+        for (let k = 0; k < bases.length; k++) dab(k);
+        return;
+      }
+      queue = Array.from(bases.keys());
+      for (let k = queue.length - 1; k > 0; k--) {
+        const j = Math.floor(Math.random() * (k + 1));
+        [queue[k], queue[j]] = [queue[j], queue[k]];
+      }
+    };
+    const ro = new ResizeObserver(layout);
+    ro.observe(canvas);
+    if (reduce) return () => ro.disconnect();
+    const tick = setInterval(() => {
+      for (const i of queue.splice(0, Math.ceil(bases.length / 12))) dab(i); // ~1s dissolve
+      for (let k = 0; k < bases.length / 40; k++) dab(Math.floor(Math.random() * bases.length));
+    }, 80);
+    return () => {
+      ro.disconnect();
+      clearInterval(tick);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `index` is read once on mount; later changes go through `show`.
+  }, [reduce]);
+
+  useEffect(() => show.current(index), [index]);
+
+  return <canvas ref={ref} aria-hidden className="absolute inset-0 size-full" />;
+}
+
 function Carousel() {
   const [i, setI] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -82,15 +159,8 @@ function Carousel() {
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
       className="relative h-full overflow-hidden rounded-2xl bg-[#1c1917] text-white"
-      style={
-        HERO_IMAGE
-          ? { backgroundImage: `url(${HERO_IMAGE})`, backgroundSize: "cover", backgroundPosition: "center" }
-          : {
-              backgroundImage:
-                "radial-gradient(90% 70% at 75% 15%, #78716c 0%, transparent 60%), radial-gradient(70% 60% at 10% 40%, #44403c 0%, transparent 70%), linear-gradient(160deg, #292521 0%, #0c0a09 100%)",
-            }
-      }
     >
+      <AsciiScene index={i} />
       <div className="absolute inset-0 bg-linear-to-t from-black/80 via-black/20 to-transparent" />
       <div className="absolute inset-x-0 bottom-0 flex items-end gap-4 p-5 md:p-6">
         <div className="min-w-0 flex-1" aria-live={paused ? "polite" : "off"}>
