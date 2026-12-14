@@ -45,6 +45,9 @@ pub struct TokenSuggestion {
     mint: String,
     image: Option<String>,
     liquidity_usd: f64,
+    price_usd: Option<f64>,
+    /// Price in SOL, for "0.1 SOL ≈ N tokens" estimates.
+    price_sol: Option<f64>,
 }
 
 /// Spot autocomplete: CoinGecko symbol matches, deepest liquidity first.
@@ -61,13 +64,20 @@ pub async fn search_tokens(
     let mut matches = state.coingecko.find_tokens_by_symbol(&query).await?;
     matches.truncate(MAX_TOKEN_RESULTS);
     let mints: Vec<String> = matches.iter().map(|m| m.mint.clone()).collect();
-    let metas = state.coingecko.token_meta(&mints).await.unwrap_or_default();
+    let cg = &state.coingecko;
+    let (metas, quotes, sol_usd) = tokio::join!(cg.token_meta(&mints), cg.token_quotes(&mints), cg.sol_price_usd());
+    let metas = metas.unwrap_or_default();
+    let quotes = quotes.unwrap_or_default();
+    let sol_usd = sol_usd.ok().and_then(|p| rust_decimal::prelude::ToPrimitive::to_f64(&p)).filter(|p| *p > 0.0);
     Ok(Json(
         matches
             .into_iter()
             .map(|m| {
                 let meta = metas.get(&m.mint);
+                let price_usd = quotes.get(&m.mint).map(|q| q.price_usd);
                 TokenSuggestion {
+                    price_sol: price_usd.zip(sol_usd).map(|(usd, sol)| usd / sol),
+                    price_usd,
                     name: meta.map(|x| x.name.clone()),
                     image: meta.and_then(|x| x.image.clone()),
                     liquidity_usd: rust_decimal::prelude::ToPrimitive::to_f64(&m.reserve_usd).unwrap_or_default(),
@@ -84,6 +94,8 @@ pub struct PerpMarket {
     symbol: String,
     max_leverage: Option<u32>,
     price: Option<f64>,
+    /// Smallest order in coins; margin × leverage / price must reach it.
+    min_size: Option<f64>,
 }
 
 /// Perp autocomplete: Phoenix markets as users type them ("SOL", not "SOL-PERP").
@@ -101,6 +113,7 @@ pub async fn perp_markets(State(state): State<AppState>, caller: Caller) -> AppR
                 price: tickers.iter().find(|t| t.market_id == m.id).map(|t| t.last),
                 symbol: coin_symbol(&m.symbol),
                 max_leverage: m.max_leverage,
+                min_size: m.min_size,
             })
             .collect(),
     ))

@@ -1,6 +1,17 @@
 export type Market = { code: string; title: string; event_title: string; yes_price: number; no_price: number; closes_at: string };
-export type Token = { symbol: string; name: string | null; mint: string; image: string | null; liquidity_usd: number };
-export type PerpMarket = { symbol: string; max_leverage: number | null; price: number | null };
+export type Token = {
+  symbol: string;
+  name: string | null;
+  mint: string;
+  image: string | null;
+  liquidity_usd: number;
+  price_usd: number | null;
+  price_sol: number | null;
+};
+/** Phoenix market; `min_size` is the smallest order in coins. */
+export type PerpMarket = { symbol: string; max_leverage: number | null; price: number | null; min_size: number | null };
+export type Holding = { mint: string; symbol: string; balance: number; decimals: number; price_usd: number };
+export type Holdings = { tokens: Holding[] };
 export type Preview = {
   status: "ok" | "blocked" | "invalid" | "not_set_up";
   product: "spot" | "perp" | "prediction" | null;

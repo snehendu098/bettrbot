@@ -47,7 +47,7 @@ async function status(): Promise<Status> {
 }
 
 // Read-only routes the content script may call. The extension never trades.
-const ALLOWED = [/^\/tokens\/search\?/, /^\/perps\/markets$/, /^\/predict\/search\?/, /^\/preview$/, /^\/copy\?/];
+const ALLOWED = [/^\/tokens\/search\?/, /^\/perps\/markets$/, /^\/holdings$/, /^\/predict\/search\?/, /^\/preview$/, /^\/copy\?/];
 const inflight = new Map<string, AbortController>();
 
 async function api({ path, method = "GET", body, key }: Extract<Msg, { type: "api" }>): Promise<ApiResponse<unknown>> {

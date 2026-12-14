@@ -125,8 +125,9 @@ pub enum ParseError {
     BadMarketCode,
 }
 
+/// Leading @mentions (X adds them to replies) are skipped.
 pub fn parse(text: &str) -> Result<Intent, ParseError> {
-    let words: Vec<&str> = text.split_whitespace().collect();
+    let words: Vec<&str> = text.split_whitespace().skip_while(|w| w.starts_with('@')).collect();
     match words.as_slice() {
         [product, rest @ ..] if product.eq_ignore_ascii_case("s") => {
             parse_spot(rest).map(Intent::Spot)
@@ -392,6 +393,14 @@ mod tests {
         assert_eq!(parse("m y bitcoin $10"), Err(ParseError::BadMarketCode));
         assert_eq!(parse("m y K7Q2 $0"), Err(ParseError::BadAmount));
         assert_eq!(parse("m c K7Q2 $10"), Err(ParseError::BadPredictSyntax));
+    }
+
+    #[test]
+    fn leading_mentions_are_ignored() {
+        let plain = parse("m c 6Q2M").unwrap();
+        assert_eq!(parse("@bettrbot0 m c 6Q2M").unwrap(), plain);
+        assert_eq!(parse("@bettrbot0 @alice m c 6Q2M").unwrap(), plain);
+        assert!(parse("m c @alice").is_err());
     }
 
     #[test]

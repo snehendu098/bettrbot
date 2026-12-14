@@ -1,101 +1,22 @@
 // Composer co-pilot: autocomplete for every @bettrbot0 command, plus a live preview of the bot's reply.
 // It only edits the draft; nothing here trades.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { call, type CallError, errorText, send } from "./api";
 import { anchors, type Editor, editorOf, readEditor, replaceText } from "./editor";
-import { type Context, isComplete, LEVERAGES, parseContext, TEMPLATES } from "./parse";
-import type { Market, PerpMarket, Preview, Token } from "./types";
+import { type Context, isComplete, parseCommand, parseContext } from "./parse";
+import { type Estimate, estimateCommand, type Item, slotLabel, suggest } from "./suggest";
+import type { Preview } from "./types";
 import { cn } from "./ui/cn";
-import { Badge, Button, Card, Command, CommandItem, CommandList, Skeleton } from "./ui/components";
+import { Button, Card, Command, CommandItem, CommandList, Skeleton } from "./ui/components";
 
 declare const __CLIENT_URL__: string;
 
-type Item = { id: string; title: string; subtitle?: string; right?: React.ReactNode; image?: string | null; badge?: string; text: string };
 type Suggest = { items: Item[]; loading: boolean; error?: CallError };
-type PreviewState = { loading: boolean; data?: Preview; error?: CallError };
+type PreviewState = { loading: boolean; data?: Preview; error?: CallError; est?: Estimate | null };
 
 const SEARCH_MS = 250;
 const PREVIEW_MS = 600;
-const cents = (p: number) => `${Math.round(p * 100)}¢`;
-const price = (n: number) => (n >= 1 ? `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : `$${n.toPrecision(3)}`);
-
-// Perp markets change rarely: fetch once per page session, filter locally.
-let perpMarkets: Promise<PerpMarket[] | CallError> | null = null;
-const loadPerps = () =>
-  (perpMarkets ??= call<PerpMarket[]>("/perps/markets").then((r) => {
-    if (r.ok) return Array.isArray(r.data) ? r.data : [];
-    perpMarkets = null; // retry next time
-    return r.error;
-  }));
-
-async function suggest(ctx: Exclude<Context, { kind: "hint" }>): Promise<Item[] | CallError> {
-  const at = (text: string) => text; // items carry the inserted text; span comes from ctx
-  switch (ctx.kind) {
-    case "template":
-      return TEMPLATES.filter((t) => t.insert.startsWith(ctx.q)).map((t) => ({
-        id: t.insert,
-        title: t.label,
-        right: <Badge>{t.example}</Badge>,
-        text: at(t.insert),
-      }));
-    case "token": {
-      const r = await call<Token[]>(`/tokens/search?q=${encodeURIComponent(ctx.q)}`);
-      if (!r.ok) return r.error;
-      const tokens = Array.isArray(r.data) ? r.data.slice(0, 8) : [];
-      // The bot trades the FIRST match for a symbol; for any other match insert the mint so the trade is exact.
-      const seen = new Set<string>();
-      return tokens.map((t) => {
-        const sym = t.symbol.toUpperCase();
-        const first = !seen.has(sym);
-        seen.add(sym);
-        return {
-          id: t.mint,
-          title: t.symbol,
-          subtitle: `${t.name ? `${t.name} · ` : ""}${t.mint.slice(0, 4)}…${t.mint.slice(-4)}`,
-          image: t.image,
-          right: <span className="text-[13px] text-muted-foreground">${Intl.NumberFormat("en", { notation: "compact" }).format(t.liquidity_usd)} liq</span>,
-          text: `${first ? t.symbol : t.mint} `,
-        };
-      });
-    }
-    case "perp":
-    case "leverage": {
-      const markets = await loadPerps();
-      if (typeof markets === "string") return markets;
-      if (ctx.kind === "perp")
-        return markets
-          .filter((m) => m.symbol.startsWith(ctx.q))
-          .slice(0, 8)
-          .map((m) => ({
-            id: m.symbol,
-            title: m.symbol,
-            subtitle: m.max_leverage ? `Up to ${m.max_leverage}x` : undefined,
-            right: m.price !== null && <span className="text-[13px] text-muted-foreground">{price(m.price)}</span>,
-            text: `${m.symbol} `,
-          }));
-      const max = markets.find((m) => m.symbol === ctx.symbol)?.max_leverage ?? 100; // unknown → let the server judge
-      return LEVERAGES.filter((x) => x <= max && `${x}x`.startsWith(ctx.q)).map((x) => ({ id: `${x}x`, title: `${x}x`, subtitle: "leverage", text: `${x}x ` }));
-    }
-    case "market": {
-      const r = await call<Market[]>(`/predict/search?q=${encodeURIComponent(ctx.q)}`);
-      if (!r.ok) return r.error;
-      return (Array.isArray(r.data) ? r.data.slice(0, 8) : []).map((m) => ({
-        id: m.code,
-        title: m.title,
-        subtitle: m.event_title,
-        badge: m.code,
-        right: (
-          <span className="flex gap-2 text-[13px] font-semibold">
-            <span className="text-success">Yes {cents(m.yes_price)}</span>
-            <span className="text-destructive">No {cents(m.no_price)}</span>
-          </span>
-        ),
-        text: `${m.code} `,
-      }));
-    }
-  }
-}
 
 export function Composer() {
   const editorRef = useRef<Editor | null>(null);
@@ -106,10 +27,19 @@ export function Composer() {
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewState | null>(null);
+  // The preview stacks under the dropdown when both show (e.g. while typing the last amount).
+  const dropRef = useRef<HTMLDivElement>(null);
+  const [dropBottom, setDropBottom] = useState(0);
+  useLayoutEffect(() => {
+    const b = dropRef.current?.getBoundingClientRect().bottom ?? 0;
+    if (b !== dropBottom) setDropBottom(b);
+  });
 
-  const ctxKey = ctx && ctx.kind !== "hint" ? `${ctx.kind}:${ctx.start}:${ctx.q}` : null;
-  const open = !!ctx && ctxKey !== dismissed && (ctx.kind === "hint" ? !isComplete(full) : list.loading || !!list.error || list.items.length > 0);
-  const hasItems = open && ctx?.kind !== "hint" && list.items.length > 0;
+  const ctxKey = !ctx ? null : ctx.kind === "hint" ? `hint:${ctx.text}` : `${ctx.kind}:${ctx.start}:${ctx.q}`;
+  // Amount and leverage slots always open: the header says what to enter even before rows arrive.
+  const slot = ctx?.kind === "amount" || ctx?.kind === "leverage";
+  const open = !!ctx && ctxKey !== dismissed && (ctx.kind === "hint" ? !isComplete(full) : slot || list.loading || !!list.error || list.items.length > 0);
+  const hasItems = open && ctx?.kind !== "hint" && list.items.some((it) => !it.disabled);
 
   // Track the focused compose box.
   useEffect(() => {
@@ -154,7 +84,7 @@ export function Composer() {
   useEffect(() => {
     if (!ctx || ctx.kind === "hint") return setList({ items: [], loading: false });
     let live = true;
-    const instant = ctx.kind === "template" || ctx.kind === "leverage" || ctx.kind === "perp";
+    const instant = ctx.kind === "template" || ctx.kind === "leverage" || ctx.kind === "perp" || ctx.kind === "amount";
     if (!instant) setList((l) => ({ ...l, loading: true, error: undefined }));
     const run = () =>
       suggest(ctx).then((r) => {
@@ -170,15 +100,17 @@ export function Composer() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctxKey]);
 
-  // Live preview of the bot's reply once the draft holds a complete command.
+  // Once the draft holds a complete command: the local estimate at once, then the server's verdict.
   useEffect(() => {
-    if (!isComplete(full) || full.length > 280) return setPreview(null);
+    const cmd = parseCommand(full);
+    if (!cmd || full.length > 280) return setPreview(null);
     let live = true;
-    setPreview((p) => ({ loading: true, data: p?.data }));
+    setPreview({ loading: true });
+    estimateCommand(cmd).then((est) => live && setPreview((p) => p && { ...p, est }));
     const t = setTimeout(async () => {
       const r = await call<Preview>("/preview", { method: "POST", body: { text: full }, key: "preview" });
       if (!live || (!r.ok && r.error === "aborted")) return;
-      setPreview(r.ok ? { loading: false, data: r.data } : { loading: false, error: r.error });
+      setPreview((p) => ({ est: p?.est, loading: false, ...(r.ok ? { data: r.data } : { error: r.error }) }));
     }, PREVIEW_MS);
     return () => {
       live = false;
@@ -189,7 +121,7 @@ export function Composer() {
   const pick = (i: number) => {
     const item = list.items[i];
     const editor = editorRef.current;
-    if (!item || !editor || !ctx || ctx.kind === "hint") return;
+    if (!item || item.disabled || !editor || !ctx || ctx.kind === "hint") return;
     replaceText(editor, ctx.start, ctx.end, item.text);
   };
 
@@ -221,26 +153,27 @@ export function Composer() {
   const editor = editorRef.current;
   if (!editor || !document.contains(editor)) return null;
   const a = anchors(editor);
-  const showPreview = !!preview && !hasItems;
+  const showPreview = !!preview;
   const left = Math.min(Math.max(8, a.toolbar.left), innerWidth - a.width - 8);
 
   return (
     <>
       {open && ctx && (
         <Card
+          ref={dropRef}
           className="fixed z-[2147483647] w-[min(420px,calc(100vw-16px))] overflow-hidden p-0"
           style={{ top: Math.min(a.text.bottom + 6, innerHeight - 120), left: Math.min(Math.max(8, a.text.left - 12), innerWidth - 428) }}
           onMouseDown={(e) => e.preventDefault()} // keep focus and caret in the compose box
         >
           <div className="flex items-center gap-1.5 px-4 pt-2.5 pb-1 text-[13px] text-muted-foreground">
             <b className="text-foreground">bettr</b>
-            {ctx.kind === "hint" ? "next" : ctx.kind === "template" ? "commands" : ctx.kind === "market" ? "prediction markets" : ctx.kind === "leverage" ? "leverage" : ctx.kind === "perp" ? "perp markets" : "tokens"}
+            {ctx.kind === "hint" ? "next" : slotLabel(ctx)}
           </div>
           {ctx.kind === "hint" ? (
             <p className="px-4 pb-3 text-[15px]">{ctx.text}</p>
           ) : list.error ? (
             <Message error={list.error} />
-          ) : list.loading && !list.items.length ? (
+          ) : slot && !list.items.length ? null : list.loading && !list.items.length ? (
             <div className="flex flex-col gap-3 px-4 py-3">
               {[0, 1, 2].map((i) => (
                 <div key={i} className="flex items-center gap-3">
@@ -256,32 +189,35 @@ export function Composer() {
             <Command shouldFilter={false} value={list.items[active]?.id ?? ""} label="bettr suggestions">
               <CommandList>
                 {list.items.map((it, i) => (
-                  <CommandItem key={it.id} value={it.id} onSelect={() => pick(i)} onMouseMove={() => active !== i && setActive(i)}>
-                    {it.image !== undefined &&
-                      (it.image ? (
-                        <img src={it.image} alt="" className="size-8 shrink-0 rounded-full bg-muted object-cover" />
-                      ) : (
-                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-[11px] font-bold">{it.title.slice(0, 3)}</span>
-                      ))}
+                  <CommandItem
+                    key={it.id}
+                    value={it.id}
+                    onSelect={() => pick(i)}
+                    onMouseMove={() => active !== i && setActive(i)}
+                    aria-disabled={it.disabled || undefined}
+                    className={cn(it.disabled && "cursor-default data-[selected=true]:bg-transparent")}
+                  >
+                    {it.logo}
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate font-bold">{it.title}</span>
-                        {it.badge && <Badge className="bg-foreground text-background">{it.badge}</Badge>}
-                      </div>
-                      {it.subtitle && <p className="truncate text-[13px] text-muted-foreground">{it.subtitle}</p>}
+                      <span className={cn("block truncate font-bold", it.disabled && "font-medium text-muted-foreground")}>{it.title}</span>
+                      {it.subtitle && (
+                        <div className={cn("truncate text-[13px]", it.tone === "destructive" ? "text-destructive" : it.tone === "warning" ? "text-warning" : "text-muted-foreground")}>
+                          {it.subtitle}
+                        </div>
+                      )}
                     </div>
                     {it.right}
                   </CommandItem>
                 ))}
               </CommandList>
-              <p className="border-t border-border px-4 py-2 text-[12px] text-muted-foreground">↑↓ to move · Enter to insert · Esc to close</p>
+              {hasItems && <p className="border-t border-border px-4 py-2 text-[12px] text-muted-foreground">↑↓ to move · Enter to insert · Esc to close</p>}
             </Command>
           )}
         </Card>
       )}
 
       {showPreview && (
-        <Card className="fixed z-[2147483646] p-4" style={{ top: Math.min(a.toolbar.bottom + 8, innerHeight - 140), left, width: a.width }} onMouseDown={(e) => e.preventDefault()}>
+        <Card className="fixed z-[2147483646] p-4" style={{ top: Math.min(Math.max(a.toolbar.bottom, dropBottom) + 8, innerHeight - 140), left, width: a.width }} onMouseDown={(e) => e.preventDefault()}>
           <PreviewBody state={preview!} />
         </Card>
       )}
@@ -292,30 +228,33 @@ export function Composer() {
 const TONE: Record<Preview["status"], { dot: string; label: string }> = {
   ok: { dot: "bg-success", label: "Looks good" },
   blocked: { dot: "bg-warning", label: "The bot would refuse this" },
-  invalid: { dot: "bg-muted-foreground", label: "Not a valid command yet" },
+  invalid: { dot: "bg-muted-foreground", label: "Not a valid command" },
   not_set_up: { dot: "bg-muted-foreground", label: "Trading isn’t set up" },
 };
 
 function PreviewBody({ state }: { state: PreviewState }) {
-  if (state.error) return <Message error={state.error} compact />;
-  if (!state.data)
-    return (
-      <div className="flex flex-col gap-2" aria-busy="true">
-        <Skeleton className="h-3.5 w-28" />
-        <Skeleton className="h-4 w-full" />
-        <Skeleton className="h-4 w-2/3" />
-      </div>
-    );
-  const { status, reply } = state.data;
-  const tone = TONE[status] ?? TONE.invalid;
+  const { loading, data, error, est } = state;
+  const tone = data ? (TONE[data.status] ?? TONE.invalid) : null;
   return (
-    <div className={cn("flex flex-col gap-1.5 transition-opacity", state.loading && "opacity-60")} aria-live="polite">
-      <p className="flex items-center gap-2 text-[13px] font-bold text-muted-foreground">
-        <span className={cn("size-2 rounded-full", tone.dot)} />
-        {tone.label} · bettr would reply
-      </p>
-      <p className={cn("text-[15px] leading-snug", status === "ok" ? "text-foreground" : status === "blocked" ? "text-warning" : "text-muted-foreground")}>{reply}</p>
-      {status === "not_set_up" && (
+    <div className="flex flex-col gap-1.5" aria-live="polite" aria-busy={loading}>
+      {error ? (
+        <Message error={error} compact />
+      ) : loading || !data || !tone ? (
+        <Skeleton className="h-3.5 w-44" />
+      ) : (
+        <p className="flex items-center gap-2 text-[13px] font-bold text-muted-foreground">
+          <span className={cn("size-2 rounded-full", tone.dot)} />
+          {tone.label} · bettr would reply
+        </p>
+      )}
+      {!loading && data ? (
+        <p className={cn("text-[15px] leading-snug", data.status === "ok" ? "text-foreground" : data.status === "blocked" ? "text-warning" : "text-muted-foreground")}>{data.reply}</p>
+      ) : loading && !est?.text ? (
+        <Skeleton className="h-4 w-2/3" />
+      ) : null}
+      {est?.text && <p className={cn("leading-snug", loading ? "text-[15px] text-foreground" : "text-[13px] text-muted-foreground")}>{est.text}</p>}
+      {est?.warn && <p className="text-[13px] font-semibold text-warning">{est.warn}</p>}
+      {data?.status === "not_set_up" && !loading && (
         <Button variant="link" className="h-auto self-start p-0 text-[13px]" onClick={() => send({ type: "open", url: __CLIENT_URL__ })}>
           Set up in bettr
         </Button>
