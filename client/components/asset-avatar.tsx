@@ -8,8 +8,10 @@ export function TokenLogo({ symbol, className }: { symbol: string; className?: s
   const logo = LOGOS[symbol];
   return (
     <span className={cn("grid place-items-center overflow-hidden rounded-full bg-black ring-2 ring-background", className)}>
-      {logo && (
+      {logo ? (
         <img src={logo.image} alt={symbol} className={logo.inset ? "size-[65%] object-contain" : "size-full object-cover"} />
+      ) : (
+        <span className="text-[10px] font-semibold text-white">{symbol.slice(0, 3)}</span>
       )}
     </span>
   );

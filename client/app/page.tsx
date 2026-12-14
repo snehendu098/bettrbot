@@ -7,12 +7,11 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { ActivityList } from "@/components/activity-list";
-import { TokenLogo } from "@/components/asset-avatar";
 import { PortfolioChart } from "@/components/portfolio-chart";
+import { Positions } from "@/components/positions";
 import { DepositDialog, WithdrawDialog } from "@/components/wallet-dialogs";
 import { BOT_USERNAME } from "@/lib/config";
-import { rowIn } from "@/lib/motion";
-import { ACTIVITY, TOKENS, usd } from "@/lib/mock";
+import { ACTIVITY } from "@/lib/mock";
 
 const focus = "outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 focus-visible:ring-offset-2";
 const press = { whileTap: { scale: 0.98 }, transition: { type: "spring", duration: 0.25, bounce: 0.3 } } as const;
@@ -63,48 +62,7 @@ export default function Portfolio() {
         <WithdrawDialog open={dialog === "withdraw"} onOpenChange={onOpenChange} wallet={wallet} />
       </section>
 
-      <section aria-labelledby="tokens-h">
-        <h2 id="tokens-h" className="text-lg font-semibold">Tokens</h2>
-        <p className="text-sm text-muted-foreground">{TOKENS.length} tokens</p>
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="text-muted-foreground">
-              <tr className="[&>th]:bg-neutral-100 [&>th]:px-4 [&>th]:py-3 [&>th]:font-normal">
-                <th className="text-left rounded-l-xl">Token</th>
-                <th className="text-right">Price</th>
-                <th className="text-right">Balance</th>
-                <th className="text-right rounded-r-xl">Value</th>
-              </tr>
-            </thead>
-            <tbody className="tabular-nums">
-              {TOKENS.map((t, i) => (
-                <motion.tr key={t.symbol} {...rowIn(i)} className="[&>td]:px-4 [&>td]:py-3">
-                  <td>
-                    <div className="flex items-center gap-3">
-                      <TokenLogo symbol={t.symbol} className="size-8" />
-                      <div>
-                        <p className="font-medium">{t.name}</p>
-                        <p className="text-xs text-muted-foreground">{t.symbol}</p>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="text-right">
-                    {usd(t.price)}
-                    <p className={t.change >= 0 ? "text-xs text-gain" : "text-xs text-destructive"}>
-                      {t.change >= 0 ? "+" : ""}
-                      {t.change}%
-                    </p>
-                  </td>
-                  <td className="text-right">
-                    {t.balance.toLocaleString()} {t.symbol}
-                  </td>
-                  <td className="text-right font-medium">{usd(t.price * t.balance)}</td>
-                </motion.tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <Positions />
 
       <section aria-labelledby="activity-h">
         <div className="flex items-baseline justify-between">
