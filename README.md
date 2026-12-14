@@ -103,20 +103,27 @@ A blocked trade never reaches the signer. Instead the bot replies in plain Engli
 
 ## Architecture
 
-```
-            X (mentions)                         Web app (Next.js)          Extension (X)
-                 │ Account Activity webhook            │ REST + SSE                │ REST
-                 ▼                                      ▼                           ▼
-        ┌──────────────────────────── api (Rust, axum) ────────────────────────────────┐
-        │ auth (Privy JWT) · account/rules · live portfolio · extension search · /webhooks/x │
-        └───────────────┬──────────────────────────────────────────────────────────────┘
-                        │ parsed intents → Redis Streams
-                        ▼
-        ┌──────────────────────────── trader (Rust) ───────────────────────────────────┐
-        │ intent → rules + limits → CoinGecko safety → route/quote → Privy signer → send │
-        │ → reply on X · market sync (5m) · claim winnings (10m) · portfolio snapshots (15m) │
-        └───────────────────────────────────────────────────────────────────────────────┘
-              │ Postgres (users, rules, trades, positions)   │ Solana RPC (Helius)
+```mermaid
+flowchart TD
+    X["X<br/>mentions of @bettrbot0"] -- Account Activity webhook --> API
+    Web["Web app<br/>Next.js"] -- REST + SSE --> API
+    Ext["Extension<br/>on X"] -- REST --> API
+
+    API["api · Rust, axum<br/>Privy auth · rules · portfolio · token search · /webhooks/x"]
+    API -- parsed intents --> Q[("Redis Streams")]
+    Q --> Trader
+
+    subgraph Trader["trader · Rust"]
+        direction LR
+        T1["rules +<br/>limits"] --> T2["CoinGecko<br/>safety checks"] --> T3["route +<br/>quote"] --> T4["Privy<br/>signer"] --> T5["send +<br/>reply on X"]
+    end
+
+    CG["CoinGecko API"] -.-> T2
+    CG -.-> T3
+    T5 --> SOL["Solana<br/>Jupiter · Phoenix · Pacifica"]
+    API --- DB[("Postgres")]
+    Trader --- DB
+    Trader -. every 5 / 10 / 15 min .-> Jobs["market sync · claim winnings · portfolio snapshots"]
 ```
 
 | Path | What |
