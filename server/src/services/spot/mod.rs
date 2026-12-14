@@ -30,6 +30,9 @@ const UNIT_HEADROOM_PERCENT: u64 = 120;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SpotError {
+    /// Every check passed; `DRY_RUN` stopped it before signing. Holds what would have happened.
+    #[error("dry run: {0}")]
+    DryRun(String),
     #[error("{0}")]
     NotSetUp(&'static str),
     #[error("this post already has a trade")]
@@ -191,6 +194,9 @@ pub async fn execute(state: &AppState, request: &SpotRequest) -> Result<Receipt,
         }
     }
 
+    if state.config.dry_run {
+        return Err(SpotError::DryRun(crate::services::replies::spot_preview(&quote)));
+    }
     let transaction = build_transaction(state, &quote, &wallet.address).await?;
     let trade_id = trades::insert(&state.db, &new_trade(request, &quote)).await?;
     let sent = state

@@ -105,6 +105,10 @@ pub async fn execute(state: &AppState, request: &PredictRequest) -> Result<Recei
         }
     };
 
+    if state.config.dry_run {
+        let preview = crate::services::replies::predict_preview(&market, code, request.intent.action);
+        return Err(SpotError::DryRun(preview).into());
+    }
     let fee_lamports = fees::fee_lamports(sol_usd);
     let order_id = repo::insert_order(
         &state.db,
@@ -204,6 +208,9 @@ pub async fn positions(state: &AppState, wallet: &Wallet) -> Result<Vec<Position
 
 /// Claims every resolved winning position for users the bot may sign for. Free, no reply.
 pub async fn claim_all(state: &AppState) -> anyhow::Result<usize> {
+    if state.config.dry_run {
+        return Ok(0);
+    }
     let mut claimed = 0;
     for user_id in repo::claimable_user_ids(&state.db).await? {
         let Some(wallet) = wallets::find_by_user(&state.db, user_id).await? else {

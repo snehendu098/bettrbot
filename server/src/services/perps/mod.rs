@@ -246,6 +246,25 @@ struct PlannedOrder {
     sol_lamports: u64,
 }
 
+impl PlannedOrder {
+    fn preview(&self) -> String {
+        let side = match self.side {
+            PerpSide::Long => "long",
+            PerpSide::Short => "short",
+        };
+        let (size, venue) = (self.size.round_dp(4).normalize(), self.venue.name());
+        match self.action {
+            PerpOrderAction::Open => format!(
+                "would open {size} ${} {side} on {venue}, {}x on ${} margin",
+                self.symbol,
+                self.leverage,
+                self.margin_usd.normalize()
+            ),
+            PerpOrderAction::Close => format!("would close {size} ${} {side} on {venue}", self.symbol),
+        }
+    }
+}
+
 fn planned_open(quote: &Quote, sol_lamports: u64) -> PlannedOrder {
     PlannedOrder {
         venue: quote.venue,
@@ -317,6 +336,9 @@ async fn send(
     quote: Option<Quote>,
     sol_usd: Decimal,
 ) -> Result<Receipt, PerpError> {
+    if state.config.dry_run {
+        return Err(SpotError::DryRun(order.preview()).into());
+    }
     let account = repo::account(&state.db, request.user_id, order.venue)
         .await?
         .ok_or(PerpError::NoVenue)?;

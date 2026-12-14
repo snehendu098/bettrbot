@@ -5,6 +5,7 @@ use rust_decimal::Decimal;
 use crate::services::intent::{Outcome, ParseError, PerpAction, PerpSide, PredictAction, Side};
 use crate::services::perps::venues::VenueError;
 use crate::services::perps::{self, PerpError};
+use crate::repo::predict::CachedMarket;
 use crate::services::predict::{self, PredictError};
 use crate::services::spot::{Receipt, SpotError};
 
@@ -39,8 +40,21 @@ pub fn receipt(receipt: &Receipt) -> String {
     ))
 }
 
+/// What a spot trade would do, for dry runs.
+pub fn spot_preview(quote: &crate::services::spot::Quote) -> String {
+    let info = &quote.market.info;
+    let sol = to_units(quote.sol_lamports.into(), 9);
+    let tokens = to_units(quote.token_raw.into(), info.decimals).round_dp(4);
+    let verb = match quote.side {
+        Side::Buy => "buy",
+        Side::Sell => "sell",
+    };
+    format!("would {verb} {tokens} ${} for {sol} SOL via {}", info.symbol, quote.route.provider.name())
+}
+
 pub fn spot_error(error: &SpotError) -> String {
     match error {
+        SpotError::DryRun(preview) => clip(format!("Dry run, nothing sent: {preview}.")),
         SpotError::Blocked { symbol, reasons } => {
             let shown: Vec<&str> = reasons
                 .iter()
@@ -109,22 +123,34 @@ pub fn perp_error(error: &PerpError) -> String {
 pub fn predict_receipt(receipt: &predict::Receipt) -> String {
     let title = shorten(&receipt.market.title, MAX_TITLE_CHARS);
     let tx: String = receipt.signature.chars().take(8).collect();
+    let code = &receipt.code;
     let trade = match receipt.action {
         PredictAction::Buy { outcome, usd } => {
-            let (label, price) = match outcome {
-                Outcome::Yes => ("Yes", receipt.market.yes_price),
-                Outcome::No => ("No", receipt.market.no_price),
-            };
-            format!(
-                "Bought {label} for ${} on \"{title}\" at {:.0}¢ ({}). Fills shortly.",
-                usd.normalize(),
-                price * 100.0,
-                receipt.code
-            )
+            let (label, cents) = outcome_price(&receipt.market, outcome);
+            format!("Bought {label} for ${} on \"{title}\" at {cents:.0}¢ ({code}). Fills shortly.", usd.normalize())
         }
-        PredictAction::Close => format!("Sold your position on \"{title}\" ({}).", receipt.code),
+        PredictAction::Close => format!("Sold your position on \"{title}\" ({code})."),
     };
     format!("{trade} Tx {tx}…\n{PREDICT_ATTRIBUTION}")
+}
+
+/// What a prediction order would do, for dry runs.
+pub fn predict_preview(market: &CachedMarket, code: &str, action: PredictAction) -> String {
+    let title = shorten(&market.title, MAX_TITLE_CHARS);
+    match action {
+        PredictAction::Buy { outcome, usd } => {
+            let (label, cents) = outcome_price(market, outcome);
+            format!("would buy {label} for ${} on \"{title}\" at {cents:.0}¢ ({code})", usd.normalize())
+        }
+        PredictAction::Close => format!("would sell your position on \"{title}\" ({code})"),
+    }
+}
+
+fn outcome_price(market: &CachedMarket, outcome: Outcome) -> (&'static str, f64) {
+    match outcome {
+        Outcome::Yes => ("Yes", market.yes_price * 100.0),
+        Outcome::No => ("No", market.no_price * 100.0),
+    }
 }
 
 pub fn predict_error(error: &PredictError) -> String {
@@ -230,5 +256,24 @@ mod tests {
         assert!(text.chars().count() <= MAX_CHARS);
         assert!(text.ends_with("Data: Jupiter"), "{text}");
         assert!(!text.contains("http"));
+    }
+
+    #[test]
+    fn dry_run_reply_says_nothing_was_sent() {
+        let text = spot_error(&SpotError::DryRun("would buy Yes for $5 on \"Fed\" at 78¢ (TD14)".into()));
+        assert_eq!(text, "Dry run, nothing sent: would buy Yes for $5 on \"Fed\" at 78¢ (TD14).");
+    }
+
+    #[test]
+    fn predict_preview_matches_receipt_wording() {
+        let buy = PredictAction::Buy { outcome: Outcome::No, usd: Decimal::from(5) };
+        assert_eq!(
+            predict_preview(&market("Fed cut?"), "TD14", buy),
+            "would buy No for $5 on \"Fed cut?\" at 63¢ (TD14)"
+        );
+        assert_eq!(
+            predict_preview(&market("Fed cut?"), "TD14", PredictAction::Close),
+            "would sell your position on \"Fed cut?\" (TD14)"
+        );
     }
 }

@@ -28,7 +28,7 @@ async fn main() -> Result<()> {
         &consumer,
     )
     .await?;
-    tracing::info!(%consumer, "trader subscribed to {POSTS_STREAM}");
+    tracing::info!(%consumer, dry_run = state.config.dry_run, "trader subscribed to {POSTS_STREAM}");
 
     let sweeper = tokio::spawn(sweep_loop(state.clone(), stop.clone()));
     let market_sync = tokio::spawn(every(MARKET_SYNC_INTERVAL, stop.clone(), state.clone(), sync_markets));

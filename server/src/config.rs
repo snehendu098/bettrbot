@@ -10,6 +10,8 @@ pub struct Config {
     pub client_url: String,
     /// `chrome-extension://<id>`, for the bettr browser extension.
     pub extension_origin: Option<String>,
+    /// On unless `DRY_RUN=false`: trades run every check, then reply instead of signing.
+    pub dry_run: bool,
     pub port: u16,
     pub solana_caip2: String,
     pub solana_rpc_url: String,
@@ -55,6 +57,7 @@ impl Config {
             server_url: optional("SERVER_URL").unwrap_or_else(|| "http://localhost:4000".into()),
             client_url: optional("CLIENT_URL").unwrap_or_else(|| "http://localhost:3000".into()),
             extension_origin: optional("EXTENSION_ORIGIN"),
+            dry_run: is_dry_run(optional("DRY_RUN").as_deref()),
             port: optional("PORT")
                 .unwrap_or_else(|| "4000".into())
                 .parse()
@@ -88,8 +91,28 @@ pub fn required(key: &str) -> Result<String> {
     optional(key).with_context(|| format!("{key} missing in main/.env"))
 }
 
+/// Fails safe: only an explicit `false`/`0` turns real trading on.
+fn is_dry_run(value: Option<&str>) -> bool {
+    !matches!(value.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("false" | "0"))
+}
+
 fn optional(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
         .filter(|value| !value.trim().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dry_run_is_on_unless_explicitly_disabled() {
+        assert!(is_dry_run(None));
+        assert!(is_dry_run(Some("true")));
+        assert!(is_dry_run(Some("yes")));
+        assert!(!is_dry_run(Some("false")));
+        assert!(!is_dry_run(Some(" FALSE ")));
+        assert!(!is_dry_run(Some("0")));
+    }
 }
