@@ -83,9 +83,10 @@ function AutoHeight({ children }: { children: React.ReactNode }) {
       initial={false}
       animate={{ height }}
       transition={{ type: "spring", duration: 0.4, bounce: 0 }}
-      className="-m-1 overflow-hidden p-1"
+      className="-m-1 overflow-hidden"
     >
-      <div ref={ref} className="relative">
+      {/* Padding lives inside the measured box (room for focus rings) so the animated height includes it. */}
+      <div ref={ref} className="relative p-1">
         {children}
       </div>
     </motion.div>

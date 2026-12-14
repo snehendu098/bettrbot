@@ -4,12 +4,15 @@ import { useLogout, usePrivy } from "@privy-io/react-auth";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import { cn } from "cn";
 
 import { AccountMenu } from "@/components/account-menu";
 import { Logo } from "@/components/logo";
-import { Onboarding, useOnboarding } from "@/components/onboarding/onboarding";
+import { Onboarding, RulesForm, useOnboarding } from "@/components/onboarding/onboarding";
+import { Modal } from "@/components/ui/modal";
 import { useAccount } from "@/hooks/use-account";
+import { SOL_MINT } from "@/lib/api";
 
 const NAV = [
   { href: "/", label: "Portfolio" },
@@ -25,6 +28,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const onboarding = useOnboarding(accountState);
   const { logout } = useLogout();
   const pathname = usePathname();
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const { rules, save, holdings } = onboarding;
 
   // Always render children: Next drops segments a layout omits (instant-navigation validation).
   const isIn = onboarding.step === null;
@@ -66,10 +71,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               avatar={user?.twitter?.profilePictureUrl}
               wallet={account?.wallet_address ?? undefined}
               onLogout={logout}
+              onEditRules={rules ? () => setRulesOpen(true) : undefined}
             />
           </div>
         </nav>
       </header>
+      {rules && (
+        <Modal open={rulesOpen} onOpenChange={setRulesOpen} title="Trading rules" description="Limits the bot can never go past.">
+          {/* Keyed so reopening starts from the saved rules, not abandoned edits. */}
+          <RulesForm
+            key={String(rulesOpen)}
+            rules={rules}
+            save={save}
+            price={holdings.data?.tokens.find((t) => t.mint === SOL_MINT)?.price_usd}
+            onSaved={() => setRulesOpen(false)}
+            submitLabel="Save"
+          />
+        </Modal>
+      )}
       <main hidden={!isIn} className="mx-auto w-full max-w-6xl px-4 py-8">
         {children}
       </main>

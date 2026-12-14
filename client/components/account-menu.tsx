@@ -1,17 +1,17 @@
 "use client";
 
 import { Menu } from "@base-ui/react/menu";
-import { ChevronDown, Copy, ExternalLink, LogOut, User } from "lucide-react";
+import { ChevronDown, Copy, ExternalLink, LogOut, SlidersHorizontal, User } from "lucide-react";
 
 import { Avatar } from "@/components/avatar";
 import { ThemeToggle } from "@/components/theme-toggle";
 
-type Props = { username: string; avatar?: string | null; wallet?: string; onLogout: () => void };
+type Props = { username: string; avatar?: string | null; wallet?: string; onLogout: () => void; onEditRules?: () => void };
 
 const item =
   "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-muted-foreground outline-none cursor-pointer data-highlighted:bg-muted data-highlighted:text-foreground [&_svg]:size-4";
 
-export function AccountMenu({ username, avatar, wallet, onLogout }: Props) {
+export function AccountMenu({ username, avatar, wallet, onLogout, onEditRules }: Props) {
   return (
     <Menu.Root>
       <Menu.Trigger className="flex items-center gap-2 rounded-full bg-primary text-primary-foreground p-1 pr-3 hover:bg-primary/90 outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
@@ -32,6 +32,12 @@ export function AccountMenu({ username, avatar, wallet, onLogout }: Props) {
               <Menu.Item className={item} onClick={() => navigator.clipboard.writeText(wallet)}>
                 <Copy />
                 Copy wallet address
+              </Menu.Item>
+            )}
+            {onEditRules && (
+              <Menu.Item className={item} onClick={onEditRules}>
+                <SlidersHorizontal />
+                Trading rules
               </Menu.Item>
             )}
             <div className="flex items-center justify-between px-3 py-1.5 text-sm font-medium text-muted-foreground">

@@ -1,19 +1,32 @@
 "use client";
 
-import { Monitor, Moon, Sun } from "lucide-react";
+import { Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
+import { useSyncExternalStore } from "react";
+import { cn } from "cn";
 
-import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
 
-type Mode = "light" | "dark" | "system";
+const noop = () => () => {};
 
-const OPTIONS: { value: Mode; label: React.ReactNode }[] = [
-  { value: "light", label: <Sun className="size-4" aria-label="Light" /> },
-  { value: "dark", label: <Moon className="size-4" aria-label="Dark" /> },
-  { value: "system", label: <Monitor className="size-4" aria-label="System" /> },
-];
-
+/** Light/dark switch. The default theme stays "system" until the user flips it. */
 export function ThemeToggle({ className }: { className?: string }) {
-  const { theme, setTheme } = useTheme();
-  return <Segmented className={className} value={(theme as Mode) ?? "system"} onChange={setTheme} options={OPTIONS} />;
+  const { resolvedTheme, setTheme } = useTheme();
+  // resolvedTheme is unknown on the server; render a same-size placeholder until hydrated.
+  const mounted = useSyncExternalStore(noop, () => true, () => false);
+  return (
+    <span className={cn("inline-flex items-center gap-2 text-muted-foreground [&_svg]:size-4", className)}>
+      <Sun aria-hidden />
+      {mounted ? (
+        <Switch
+          aria-label="Dark mode"
+          checked={resolvedTheme === "dark"}
+          onCheckedChange={(dark) => setTheme(dark ? "dark" : "light")}
+        />
+      ) : (
+        <span className="inline-block h-[18.4px] w-8" />
+      )}
+      <Moon aria-hidden />
+    </span>
+  );
 }

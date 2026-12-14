@@ -1,8 +1,7 @@
 "use client";
 
 import { useLogin, useLogout } from "@privy-io/react-auth";
-import { Switch } from "@base-ui/react/switch";
-import { Check, Copy, Loader2 } from "lucide-react";
+import { Check, Copy, Loader2, TriangleAlert } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { cn } from "cn";
 import { useState } from "react";
@@ -10,12 +9,13 @@ import { useState } from "react";
 import { OnboardingShell, StepHeader } from "@/components/onboarding/shell";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
 import { Cmd } from "@/components/ui/states";
 import { useBotSigner } from "@/hooks/use-bot-signer";
 import { useHoldings } from "@/hooks/use-data";
 import { useStoredFlag } from "@/hooks/use-stored-flag";
 import { useTradingRules } from "@/hooks/use-trading-rules";
-import { type Account, type SafetyPreset, SOL_MINT, type TradingRules } from "@/lib/api";
+import { type Account, type SafetyPreset, SOL_MINT, type TradingRules, type TradingRulesInput } from "@/lib/api";
 import { BOT_USERNAME } from "@/lib/config";
 import { usd } from "@/lib/format";
 
@@ -23,12 +23,18 @@ const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const btn = "h-10 w-full rounded-[10px]";
 const link = "mx-auto mt-4 block w-fit cursor-pointer text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline";
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong");
-/** The server sends SOL amounts as fixed-scale decimals ("0.250000000"); show them plainly. */
-const plain = (v: string | number) => String(Number(v));
 /** Server maximum for both caps; "No limit" saves this (Privy still enforces it as a hard ceiling). */
-const MAX_SOL = "1000";
-const isNoLimit = (r: TradingRules) => Number(r.max_sol_per_trade) >= Number(MAX_SOL) && Number(r.max_sol_per_day) >= Number(MAX_SOL);
-const cap = (r: TradingRules, v: string) => (isNoLimit(r) ? "No limit" : `${plain(v)} SOL`);
+const MAX = 1000;
+const MAX_SOL = String(MAX);
+/**
+ * Saved caps as plain numbers (the server sends fixed-scale decimals like "0.250000000"), with `null` = no limit. Per day is unlimited at the server max; per trade is
+ * unlimited when it equals the daily cap (a single trade can't exceed the day anyway).
+ */
+const limitsOf = (r: TradingRules) => {
+  const trade = Number(r.max_sol_per_trade);
+  const day = Number(r.max_sol_per_day);
+  return { perTrade: trade >= day ? null : trade, perDay: day >= MAX ? null : day };
+};
 
 export const fundSkipKey = (wallet: string | null | undefined) => (wallet ? `bettr:fund-skipped:${wallet}` : null);
 
@@ -174,64 +180,134 @@ const PRESETS: { value: SafetyPreset; label: string; hint: string }[] = [
   { value: "degen", label: "Degen", hint: "Warnings only · 10% slippage · max leverage" },
 ];
 
-function SolField({ id, label, value, onChange, price }: { id: string; label: string; value: string; onChange: (v: string) => void; price?: number }) {
+type LimitRowProps = {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  price?: number;
+  unlimited: boolean;
+  onUnlimited: (v: boolean) => void;
+  /** Shown under the label while unlimited, e.g. "Up to 1000 SOL". */
+  unlimitedText: string;
+};
+
+/** One settings-style row: label + ≈$ on the left; amount field and an on/off "limit" switch on the right. */
+function LimitRow({ id, label, value, onChange, price, unlimited, onUnlimited, unlimitedText }: LimitRowProps) {
   const n = Number(value);
   return (
-    <div>
-      <div className="flex items-baseline justify-between text-xs">
-        <label htmlFor={id} className="font-medium">
+    <div className="flex min-h-14 items-center gap-3 px-3 py-2">
+      <div className="min-w-0 flex-1">
+        <label htmlFor={unlimited ? `${id}-limit` : id} className="block text-sm font-medium">
           {label}
         </label>
-        <span className="text-muted-foreground tabular-nums">{price && n > 0 ? `≈ ${usd(n * price)}` : ""}</span>
+        <p className="truncate text-xs text-muted-foreground tabular-nums">
+          {unlimited ? unlimitedText : price && n > 0 ? `≈ ${usd(n * price)}` : "\u00a0"}
+        </p>
       </div>
-      <div className="mt-1.5 flex h-10 items-center gap-2 rounded-[10px] border px-3 transition-colors focus-within:border-ring">
-        <input
-          id={id}
-          inputMode="decimal"
-          value={value}
-          onChange={(e) => /^\d*\.?\d*$/.test(e.target.value) && onChange(e.target.value)}
-          className="min-w-0 flex-1 bg-transparent text-base tabular-nums outline-none md:text-sm"
-        />
-        <span className="text-xs text-muted-foreground">SOL</span>
-      </div>
+      {unlimited ? (
+        <span className="text-sm text-muted-foreground">No limit</span>
+      ) : (
+        <div className="flex h-9 w-28 items-center gap-1.5 rounded-lg border bg-background px-2.5 transition-colors focus-within:border-ring dark:bg-transparent">
+          <input
+            id={id}
+            inputMode="decimal"
+            value={value}
+            onChange={(e) => /^\d*\.?\d*$/.test(e.target.value) && onChange(e.target.value)}
+            className="min-w-0 flex-1 bg-transparent text-right text-base tabular-nums outline-none md:text-sm"
+          />
+          <span className="text-xs text-muted-foreground">SOL</span>
+        </div>
+      )}
+      <Switch id={`${id}-limit`} aria-label={`Limit ${label.toLowerCase()}`} checked={!unlimited} onCheckedChange={(on) => onUnlimited(!on)} />
     </div>
   );
 }
 
-function validateLimits(perTrade: number, perDay: number) {
-  if (!(perTrade > 0) || !(perDay > 0)) return "Both limits must be greater than 0";
-  if (perTrade > perDay) return "Per-trade limit can’t exceed the daily limit";
-  if (perDay > 1000) return "Daily limit can’t exceed 1000 SOL";
+const NO_LIMIT_WARNING = "The bot can spend up to your whole balance on a single trade. Only turn this on if you’re sure.";
+
+/** Height + fade reveal via grid rows 0fr↔1fr; collapsed content is inert (out of tab order). */
+function Collapse({ open, children }: { open: boolean; children: React.ReactNode }) {
+  return (
+    <div
+      inert={!open}
+      aria-hidden={!open}
+      className={cn(
+        "grid transition-[grid-template-rows,opacity,translate] duration-200 ease-out motion-reduce:transition-none",
+        open ? "grid-rows-[1fr] opacity-100" : "-translate-y-1 grid-rows-[0fr] opacity-0",
+      )}
+    >
+      <div className="min-h-0 overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
+/** Mirrors the server's 400s. An unlimited cap is sent as the server maximum (or, per trade, the daily cap). */
+function validateLimits(perTrade: number | null, perDay: number | null) {
+  if (perTrade !== null && !(perTrade > 0)) return "Per-trade limit must be greater than 0";
+  if (perDay !== null && !(perDay > 0)) return "Daily limit must be greater than 0";
+  if (perDay !== null && perDay > MAX) return "Daily limit can’t exceed 1000 SOL";
+  if (perTrade !== null && perTrade > (perDay ?? MAX)) return perDay === null ? "Per-trade limit can’t exceed 1000 SOL" : "Per-trade limit can’t exceed the daily limit";
   return null;
 }
 
 function RulesStep({ state }: { state: OnboardingState }) {
   const r = state.rules as TradingRules;
+  return (
+    <>
+      <StepHeader title="Trading rules" subtitle="Limits the bot can never go past." />
+      <RulesForm
+        rules={r}
+        save={state.save}
+        price={state.holdings.data?.tokens.find((t) => t.mint === SOL_MINT)?.price_usd}
+        onSaved={state.next}
+        submitLabel={r.enabled ? "Save and continue" : "Save rules"}
+      />
+    </>
+  );
+}
+
+type RulesFormProps = {
+  rules: TradingRules;
+  save: (input: TradingRulesInput) => Promise<TradingRules>;
+  price?: number;
+  onSaved: () => void;
+  submitLabel: string;
+};
+
+/** Safety preset + per-trade/per-day caps. Used by onboarding and the settings dialog. */
+export function RulesForm({ rules: r, save, price, onSaved, submitLabel }: RulesFormProps) {
   // First-timers get the onboarding defaults; someone returning keeps what they saved.
   const fresh = !r.enabled;
+  const saved = limitsOf(r);
   const [preset, setPreset] = useState<SafetyPreset>(fresh ? "balanced" : r.preset);
-  const [perTrade, setPerTrade] = useState(fresh ? "0.25" : plain(r.max_sol_per_trade));
-  const [perDay, setPerDay] = useState(fresh ? "1" : plain(r.max_sol_per_day));
-  const [noLimit, setNoLimit] = useState(!fresh && isNoLimit(r));
+  const [perTrade, setPerTrade] = useState(fresh || saved.perTrade === null ? "0.25" : String(saved.perTrade));
+  const [perDay, setPerDay] = useState(fresh || saved.perDay === null ? "1" : String(saved.perDay));
+  const [tradeUnlimited, setTradeUnlimited] = useState(!fresh && saved.perTrade === null);
+  const [dayUnlimited, setDayUnlimited] = useState(!fresh && saved.perDay === null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const price = state.holdings.data?.tokens.find((t) => t.mint === SOL_MINT)?.price_usd;
-  const invalid = noLimit ? null : validateLimits(Number(perTrade), Number(perDay));
+  const tradeValue = tradeUnlimited ? null : Number(perTrade);
+  const dayValue = dayUnlimited ? null : Number(perDay);
+  const invalid = validateLimits(tradeValue, dayValue);
+  const wholeBalance = tradeUnlimited && dayUnlimited;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (invalid) return;
     setBusy(true);
     setError(null);
+    const day = dayUnlimited ? MAX_SOL : perDay;
     try {
-      await state.save({
+      await save({
         enabled: true,
         preset,
-        max_sol_per_trade: noLimit ? MAX_SOL : perTrade,
-        max_sol_per_day: noLimit ? MAX_SOL : perDay,
+        // The server needs per trade ≤ per day, so "no per-trade limit" = the daily cap.
+        max_sol_per_trade: tradeUnlimited ? day : perTrade,
+        max_sol_per_day: day,
         allowed_mints: [],
       });
-      state.next();
+      onSaved();
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -241,33 +317,46 @@ function RulesStep({ state }: { state: OnboardingState }) {
 
   return (
     <form onSubmit={submit}>
-      <StepHeader title="Trading rules" subtitle="Limits the bot can never go past." />
       <Segmented value={preset} onChange={setPreset} options={PRESETS} />
       <p className="mt-2 text-center text-xs text-muted-foreground">{PRESETS.find((p) => p.value === preset)!.hint}</p>
-      <div className="mt-6 flex items-center justify-between gap-3">
-        <label htmlFor="no-limit" className="text-sm">
-          <span className="font-medium">No limit</span>
-          <span className="block text-xs text-muted-foreground">Trades are capped only by your balance</span>
-        </label>
-        <Switch.Root
-          id="no-limit"
-          checked={noLimit}
-          onCheckedChange={setNoLimit}
-          className="relative h-6 w-10 shrink-0 cursor-pointer rounded-full bg-input transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:bg-foreground"
-        >
-          <Switch.Thumb className="block size-5 translate-x-0.5 rounded-full bg-background shadow-sm transition-transform data-checked:translate-x-[18px]" />
-        </Switch.Root>
+      <div className="mt-6 divide-y rounded-[10px] border">
+        <LimitRow
+          id="per-trade"
+          label="Per trade"
+          value={perTrade}
+          onChange={setPerTrade}
+          price={price}
+          unlimited={tradeUnlimited}
+          onUnlimited={setTradeUnlimited}
+          unlimitedText={dayUnlimited ? "Up to 1000 SOL" : "Up to the daily limit"}
+        />
+        <LimitRow
+          id="per-day"
+          label="Per day"
+          value={perDay}
+          onChange={setPerDay}
+          price={price}
+          unlimited={dayUnlimited}
+          onUnlimited={setDayUnlimited}
+          unlimitedText="Up to 1000 SOL"
+        />
       </div>
-      <div className={cn("mt-4 grid grid-cols-2 gap-3", noLimit && "hidden")}>
-        <SolField id="per-trade" label="Per trade" value={perTrade} onChange={setPerTrade} price={price} />
-        <SolField id="per-day" label="Per day" value={perDay} onChange={setPerDay} price={price} />
-      </div>
+      <Collapse open={wholeBalance}>
+        <p className="mt-2 flex gap-2 rounded-[10px] bg-amber-500/10 px-3 py-2.5 text-xs text-amber-700 dark:text-amber-400">
+          <TriangleAlert className="mt-px size-3.5 shrink-0" />
+          {NO_LIMIT_WARNING}
+        </p>
+      </Collapse>
+      {/* The callout above toggles visibility, which screen readers don't announce; this does. */}
+      <p aria-live="polite" className="sr-only">
+        {wholeBalance ? NO_LIMIT_WARNING : ""}
+      </p>
       <p role="alert" className="mt-2 min-h-4 text-xs text-destructive">
         {error ?? (perTrade !== "" && perDay !== "" ? invalid : null)}
       </p>
       <Button type="submit" className={cn(btn, "mt-2")} disabled={busy || invalid !== null}>
         {busy && <Loader2 className="animate-spin" />}
-        {busy ? "Saving…" : fresh ? "Save rules" : "Save and continue"}
+        {busy ? "Saving…" : submitLabel}
       </Button>
     </form>
   );
@@ -293,6 +382,7 @@ function SignerStep({ state }: { state: OnboardingState }) {
   const r = state.rules as TradingRules;
   const wallet = state.account?.wallet_address;
   const enabled = state.account?.bot_signer_enabled;
+  const limits = limitsOf(r);
 
   const submit = async () => {
     if (!wallet || !r.privy_policy_id) return;
@@ -313,8 +403,8 @@ function SignerStep({ state }: { state: OnboardingState }) {
       <StepHeader title="Enable the bot" subtitle="It signs only the trades you post, within these rules." />
       <Rows
         rows={[
-          ["Per trade", cap(r, r.max_sol_per_trade)],
-          ["Per day", cap(r, r.max_sol_per_day)],
+          ["Per trade", limits.perTrade !== null ? `${limits.perTrade} SOL` : limits.perDay !== null ? "Up to daily limit" : "No limit"],
+          ["Per day", limits.perDay !== null ? `${limits.perDay} SOL` : "No limit"],
           ["Safety", PRESETS.find((p) => p.value === r.preset)?.label],
         ]}
       />
@@ -341,7 +431,7 @@ function CopyButton({ text }: { text: string }) {
     <Button
       variant="outline"
       aria-label="Copy wallet address"
-      className="h-8 rounded-[10px] px-3 dark:bg-transparent"
+      className="h-8 shrink-0 rounded-lg px-2.5 dark:bg-transparent"
       onClick={async () => {
         await navigator.clipboard.writeText(text);
         setCopied(true);
@@ -366,42 +456,48 @@ function FundStep({ state }: { state: OnboardingState }) {
     <>
       <StepHeader title="Fund your wallet" subtitle="Trades come from your bettr wallet." />
       {wallet ? (
-        <div className="flex items-center gap-4">
-          <div className="shrink-0 rounded-[10px] bg-white p-1.5 ring-1 ring-border">
-            <QRCodeSVG value={wallet} size={80} level="M" fgColor="#0a0a0a" />
+        <div className="flex flex-col items-center">
+          <div className="rounded-2xl bg-white p-3 ring-1 ring-border">
+            {/* Scales with viewport height so the step still fits short screens. */}
+            <QRCodeSVG value={wallet} size={168} level="M" fgColor="#0a0a0a" aria-label="Wallet address QR code" role="img" className="h-auto w-[clamp(112px,19vh,168px)]" />
           </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium">Your bettr wallet (Solana)</p>
-            <p className="mt-1 break-all font-mono text-[11px] leading-relaxed text-muted-foreground">{wallet}</p>
-            <div className="mt-2">
-              <CopyButton text={wallet} />
-            </div>
+          <p className="mt-4 text-xs font-medium">Your bettr wallet (Solana)</p>
+          <div className="mt-1.5 flex w-full items-center gap-2 rounded-[10px] border py-1 pl-3 pr-1">
+            <p title={wallet} className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
+              {`${wallet.slice(0, 6)}…${wallet.slice(-6)}`}
+            </p>
+            <CopyButton text={wallet} />
           </div>
         </div>
       ) : (
         <p className="py-6 text-center text-sm text-muted-foreground">Creating your wallet…</p>
       )}
 
-      <div aria-live="polite" className="mt-5">
-        <Rows
-          rows={[
-            ["SOL", funded ? <span className="inline-flex items-center gap-1.5">{fmt(sol, 4)} <Check className="size-3.5 text-gain" aria-label="Received" /></span> : fmt(sol, 4)],
-            ["USDC", fmt(usdc, 2)],
-          ]}
-        />
+      <div aria-live="polite" className="mt-4 flex items-center gap-5 text-sm tabular-nums">
+        <span>
+          <span className="text-muted-foreground">SOL</span> <span className="font-medium">{fmt(sol, 4)}</span>
+        </span>
+        <span>
+          <span className="text-muted-foreground">USDC</span> <span className="font-medium">{fmt(usdc, 2)}</span>
+        </span>
+        {funded ? (
+          <span className="ml-auto inline-flex items-center gap-1 text-xs text-gain">
+            <Check className="size-3.5" /> Received
+          </span>
+        ) : (
+          <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="size-1.5 animate-pulse rounded-full bg-current motion-reduce:animate-none" /> Waiting for funds
+          </span>
+        )}
       </div>
-      <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-        Spot ~0.03 SOL · Predictions $5+ USDC and ~0.01 SOL · Perps $10+ USDC and ~0.03 SOL. Most start with 0.1 SOL and $20 USDC.
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+        Spot ~0.03 SOL · Predictions $5+ USDC · Perps $10+ USDC. Most start with 0.1 SOL and $20 USDC.
       </p>
 
-      <Button className={cn(btn, "mt-5")} disabled={!funded} onClick={state.skipFund}>
-        {funded ? "Continue" : "Waiting for SOL…"}
+      {/* Same action either way: funded continues, unfunded skips (remembered so it won't nag). */}
+      <Button variant={funded ? "default" : "outline"} className={cn(btn, "mt-5", !funded && "dark:bg-transparent")} onClick={state.skipFund}>
+        {funded ? "Continue" : "Skip for now"}
       </Button>
-      {!funded && (
-        <button type="button" onClick={state.skipFund} className={link}>
-          Skip for now
-        </button>
-      )}
     </>
   );
 }
