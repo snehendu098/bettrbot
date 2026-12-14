@@ -60,19 +60,19 @@ bettr closes that gap. The post *is* the order. A safety layer built on CoinGeck
 
 ## How Coingecko API is used
 
-CoinGecko is the data layer for every decision bettr makes. All calls go through one client, `server/src/clients/coingecko.rs` (Pro API, `x-cg-pro-api-key`).
+CoinGecko is the data layer for every decision bettr makes. All calls go through one client, [`server/src/clients/coingecko.rs`](server/src/clients/coingecko.rs) (Pro API, `x-cg-pro-api-key`).
 
 | Purpose | Endpoint | Used in |
 |---|---|---|
-| Resolve `$TICKER` to a mint, preferring the real listed token over copycats | `/onchain/search/pools` | `services/spot/mod.rs`, `routes/extension.rs` |
-| Rug checks: honeypot flag, mint/freeze authority, launchpad status, top-10 holder share, GeckoTerminal score | `/onchain/networks/solana/tokens/{mint}/info` | `services/spot/safety.rs` |
-| Liquidity and pool age; the deepest pool seeds routing | `/onchain/networks/solana/tokens/{mint}/pools` | `services/spot/safety.rs`, `services/spot/routing.rs` |
-| Fair price: reject a fill that strays too far from CoinGecko's price | `/onchain/simple/networks/solana/token_price/{mint}` | `services/spot/routing.rs` |
-| Portfolio and extension quotes, names, logos, in batches | `/onchain/simple/.../token_price`, `/onchain/networks/solana/tokens/multi/{mints}` | `services/holdings.rs`, `routes/extension.rs` |
-| Perp venue tickers, to map a symbol to markets on Phoenix and Pacifica | `/derivatives` (perp tickers) | `services/perps/mod.rs` |
-| Mark-price sanity: the venue price must sit close to CoinGecko's | `/simple/price` | `services/perps/risk.rs` |
-| Volatility: the liquidation distance must cover N typical daily moves | `/coins/{id}/market_chart` (daily closes) | `services/perps/risk.rs` |
-| SOL/USD for fees, USD margins and portfolio value | `/simple/price` | `services/fees.rs`, `services/predict`, `services/holdings.rs` |
+| Resolve `$TICKER` to a mint, preferring the real listed token over copycats | `/onchain/search/pools` | [`services/spot/mod.rs`](server/src/services/spot/mod.rs), [`routes/extension.rs`](server/src/routes/extension.rs) |
+| Rug checks: honeypot flag, mint/freeze authority, launchpad status, top-10 holder share, GeckoTerminal score | `/onchain/networks/solana/tokens/{mint}/info` | [`services/spot/safety.rs`](server/src/services/spot/safety.rs) |
+| Liquidity and pool age; the deepest pool seeds routing | `/onchain/networks/solana/tokens/{mint}/pools` | [`services/spot/safety.rs`](server/src/services/spot/safety.rs), [`services/spot/routing.rs`](server/src/services/spot/routing.rs) |
+| Fair price: reject a fill that strays too far from CoinGecko's price | `/onchain/simple/networks/solana/token_price/{mint}` | [`services/spot/routing.rs`](server/src/services/spot/routing.rs) |
+| Portfolio and extension quotes, names, logos, in batches | `/onchain/simple/.../token_price`, `/onchain/networks/solana/tokens/multi/{mints}` | [`services/holdings.rs`](server/src/services/holdings.rs), [`routes/extension.rs`](server/src/routes/extension.rs) |
+| Perp venue tickers, to map a symbol to markets on Phoenix and Pacifica | `/derivatives` (perp tickers) | [`services/perps/mod.rs`](server/src/services/perps/mod.rs) |
+| Mark-price sanity: the venue price must sit close to CoinGecko's | `/simple/price` | [`services/perps/risk.rs`](server/src/services/perps/risk.rs) |
+| Volatility: the liquidation distance must cover N typical daily moves | `/coins/{id}/market_chart` (daily closes) | [`services/perps/risk.rs`](server/src/services/perps/risk.rs) |
+| SOL/USD for fees, USD margins and portfolio value | `/simple/price` | [`services/fees.rs`](server/src/services/fees.rs), [`services/predict`](server/src/services/predict), [`services/holdings.rs`](server/src/services/holdings.rs) |
 
 ### Safety presets
 
@@ -95,9 +95,9 @@ A blocked trade never reaches the signer. Instead the bot replies in plain Engli
 
 - **Wallets.** Every user gets a self-custodial embedded Solana wallet (Privy). All trades settle from that wallet on mainnet.
 - **Scoped signing.** The bot never holds user keys. It signs through a Privy key-quorum signer that the user adds during onboarding, and only for trades within that user's limits.
-- **Spot swaps.** Swaps are built and sent as Solana transactions. Routes are quoted across Jupiter, Meteora, Orca, Raydium and PumpSwap, starting from the deepest pool CoinGecko reports (`server/src/services/spot/`).
-- **Perps.** Orders go to Phoenix (onchain, through a per-user delegate key and a fee relayer) and Pacifica (`server/src/services/perps/`, `server/crates/`).
-- **Predictions.** Positions on Jupiter prediction markets, with automatic claiming of winnings (`server/src/services/predict/`).
+- **Spot swaps.** Swaps are built and sent as Solana transactions. Routes are quoted across Jupiter, Meteora, Orca, Raydium and PumpSwap, starting from the deepest pool CoinGecko reports ([`server/src/services/spot/`](server/src/services/spot/)).
+- **Perps.** Orders go to Phoenix (onchain, through a per-user delegate key and a fee relayer) and Pacifica ([`server/src/services/perps/`](server/src/services/perps/), [`server/crates/`](server/crates/)).
+- **Predictions.** Positions on Jupiter prediction markets, with automatic claiming of winnings ([`server/src/services/predict/`](server/src/services/predict/)).
 - **Fees and funding.** A flat per-trade SOL fee goes to a treasury. In the web app, deposits and withdrawals are SOL and SPL token transfers built with `@solana/kit`.
 - **Portfolio.** Balances and token accounts come from Solana RPC (Helius) and are priced with CoinGecko.
 
@@ -128,10 +128,10 @@ flowchart TD
 
 | Path | What |
 |---|---|
-| `server/` | Rust workspace. Binaries are `api` (HTTP + X webhook), `trader` (executes trades from the queue) and `cli` (ops and dry runs). Venue crates live in `server/crates/` (Phoenix, Pacifica, Jupiter Predict). |
-| `client/` | Next.js 16 web app: X sign-in through Privy, onboarding (rules, signer, funding), portfolio, trades, history and invocations. |
-| `extension/` | Chrome extension (Bun + React): command composer, token autocomplete and copy-trade on X. |
-| `docker-compose.yml` | Postgres 17 and Redis 8 for local development. |
+| [`server/`](server/) | Rust workspace. Binaries are `api` (HTTP + X webhook), `trader` (executes trades from the queue) and `cli` (ops and dry runs). Venue crates live in [`server/crates/`](server/crates/) (Phoenix, Pacifica, Jupiter Predict). |
+| [`client/`](client/) | Next.js 16 web app: X sign-in through Privy, onboarding (rules, signer, funding), portfolio, trades, history and invocations. |
+| [`extension/`](extension/) | Chrome extension (Bun + React): command composer, token autocomplete and copy-trade on X. |
+| [`docker-compose.yml`](docker-compose.yml) | Postgres 17 and Redis 8 for local development. |
 
 ## Run it locally
 
@@ -156,7 +156,7 @@ cd client && npm install && npm run dev   # http://localhost:3000
 cd extension && bun install && bun run build   # load extension/dist unpacked in Chrome
 ```
 
-Key environment variables (see `.env.example` for the full list):
+Key environment variables (see [`.env.example`](.env.example) for the full list):
 
 | Var | For |
 |---|---|
@@ -164,7 +164,7 @@ Key environment variables (see `.env.example` for the full list):
 | `X_CLIENT_ID`, `X_CLIENT_SECRET`, `BOT_BEARER_TOKEN`, `ACCESS_TOKEN`, `REFRESH_TOKEN` | X app and bot account |
 | `PRIVY_APP_ID`, `PRIVY_APP_SECRET`, `PRIVY_SIGNER_ID`, `PRIVY_SIGNER_PRIVATE_KEY` | Embedded wallets and the scoped bot signer |
 | `SOLANA_RPC_URL` | Mainnet RPC (for example Helius) |
-| `DATABASE_URL`, `REDIS_URL` | Defaults match `docker-compose.yml` |
+| `DATABASE_URL`, `REDIS_URL` | Defaults match [`docker-compose.yml`](docker-compose.yml) |
 | `DELEGATE_KEYS_SECRET`, `RELAYER_PRIVATE_KEY` | Perps delegate keys and the Phoenix fee relayer |
 | `DRY_RUN` | Defaults to `true`: every check runs and the bot replies "Dry run" without signing. Set it to `false` for real trades. |
 
