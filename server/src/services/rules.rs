@@ -6,12 +6,22 @@ use serde_json::{Value, json};
 use crate::error::{AppError, AppResult};
 use crate::repo::rules::{self, RulesUpdate, TradingRules};
 use crate::repo::users::User;
+use crate::services::spot::safety::Preset;
 use crate::state::AppState;
 
-const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
+pub const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
 const MAX_SOL_PER_DAY_LIMIT: Decimal = Decimal::from_parts(1000, 0, 0, false, 0);
 const MAX_ALLOWED_MINTS: usize = 50;
-const COMPUTE_BUDGET_PROGRAM: &str = "ComputeBudget111111111111111111111111111111";
+/// Programs the bot's transactions call directly: compute budget, Jupiter swap, Jupiter
+/// Prediction, Associated Token, Token and Token-2022.
+const ALLOWED_PROGRAMS: [&str; 6] = [
+    "ComputeBudget111111111111111111111111111111",
+    "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+    "3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp",
+    "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+    "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+    "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+];
 
 #[derive(Serialize)]
 pub struct RulesView {
@@ -19,6 +29,7 @@ pub struct RulesView {
     pub max_sol_per_trade: Decimal,
     pub max_sol_per_day: Decimal,
     pub allowed_mints: Vec<String>,
+    pub preset: Preset,
     pub privy_policy_id: Option<String>,
     pub bot_signer_id: Option<String>,
 }
@@ -29,6 +40,7 @@ pub struct RulesInput {
     pub max_sol_per_trade: Decimal,
     pub max_sol_per_day: Decimal,
     pub allowed_mints: Vec<String>,
+    pub preset: Preset,
 }
 
 pub async fn get(state: &AppState, user: &User) -> AppResult<RulesView> {
@@ -65,6 +77,7 @@ pub async fn update(state: &AppState, user: &User, input: RulesInput) -> AppResu
         max_sol_per_trade: input.max_sol_per_trade,
         max_sol_per_day: input.max_sol_per_day,
         allowed_mints: &input.allowed_mints,
+        preset: input.preset,
         privy_policy_id: &policy_id,
     };
     let saved = rules::update(&state.db, user.id, &update).await?;
@@ -77,6 +90,7 @@ fn view(state: &AppState, rules: TradingRules) -> RulesView {
         max_sol_per_trade: rules.max_sol_per_trade,
         max_sol_per_day: rules.max_sol_per_day,
         allowed_mints: rules.allowed_mints,
+        preset: rules.preset,
         privy_policy_id: rules.privy_policy_id,
         bot_signer_id: state.privy.signer_id().map(str::to_owned),
     }
@@ -112,20 +126,34 @@ fn is_solana_address(value: &str) -> bool {
 }
 
 fn to_lamports(sol: Decimal) -> AppResult<u64> {
-    (sol * Decimal::from(LAMPORTS_PER_SOL))
+    sol_to_lamports(sol).ok_or_else(|| AppError::BadRequest("amount out of range".into()))
+}
+
+pub fn sol_to_lamports(sol: Decimal) -> Option<u64> {
+    sol.checked_mul(Decimal::from(LAMPORTS_PER_SOL))?
         .trunc()
         .to_u64()
-        .ok_or_else(|| AppError::BadRequest("amount out of range".into()))
 }
 
 /// Privy denies anything no rule allows. The System program is deliberately not allowlisted by
 /// program id, since that would allow transfers of any size and bypass the lamports cap.
-/// Swap program ids are added here when trading protocols are integrated.
+/// ponytail: Token programs are allowlisted wholesale; narrow to instruction names if Privy
+/// policies gain Token-program field sources.
 fn policy_rules(max_lamports_per_trade: u64) -> Value {
-    json!([
-        {
-            "name": "SOL transfer cap",
-            "method": "signAndSendTransaction",
+    // Spot and fees are signed and sent by Privy; prediction orders are only signed, because
+    // Jupiter sends them with its co-signature.
+    let rules: Vec<Value> = ["signAndSendTransaction", "signTransaction"]
+        .into_iter()
+        .flat_map(|method| method_rules(method, max_lamports_per_trade))
+        .collect();
+    Value::Array(rules)
+}
+
+fn method_rules(method: &str, max_lamports_per_trade: u64) -> [Value; 2] {
+    [
+        json!({
+            "name": format!("SOL transfer cap ({method})"),
+            "method": method,
             "action": "ALLOW",
             "conditions": [{
                 "field_source": "solana_system_program_instruction",
@@ -133,19 +161,19 @@ fn policy_rules(max_lamports_per_trade: u64) -> Value {
                 "operator": "lte",
                 "value": max_lamports_per_trade.to_string(),
             }],
-        },
-        {
-            "name": "Compute budget",
-            "method": "signAndSendTransaction",
+        }),
+        json!({
+            "name": format!("Allowed programs ({method})"),
+            "method": method,
             "action": "ALLOW",
             "conditions": [{
                 "field_source": "solana_program_instruction",
                 "field": "programId",
                 "operator": "in",
-                "value": [COMPUTE_BUDGET_PROGRAM],
+                "value": ALLOWED_PROGRAMS,
             }],
-        },
-    ])
+        }),
+    ]
 }
 
 #[cfg(test)]
@@ -159,6 +187,7 @@ mod tests {
             max_sol_per_trade: Decimal::from_str(per_trade).unwrap(),
             max_sol_per_day: Decimal::from_str(per_day).unwrap(),
             allowed_mints: mints.iter().map(|m| m.to_string()).collect(),
+            preset: Preset::Strict,
         }
     }
 
@@ -199,5 +228,14 @@ mod tests {
         let rules = policy_rules(100_000_000).to_string();
         assert!(rules.contains(r#""value":"100000000""#));
         assert!(!rules.contains("11111111111111111111111111111111"));
+    }
+
+    #[test]
+    fn policy_lets_bot_sign_prediction_orders_for_jupiter_to_send() {
+        let rules = policy_rules(100_000_000);
+        let methods: Vec<&str> = rules.as_array().unwrap().iter().map(|r| r["method"].as_str().unwrap()).collect();
+        assert!(methods.contains(&"signTransaction"));
+        assert!(methods.contains(&"signAndSendTransaction"));
+        assert!(rules.to_string().contains("3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp"));
     }
 }

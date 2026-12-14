@@ -8,10 +8,24 @@ pub struct Config {
     pub redis_url: String,
     pub server_url: String,
     pub client_url: String,
+    /// `chrome-extension://<id>`, for the bettr browser extension.
+    pub extension_origin: Option<String>,
     pub port: u16,
     pub solana_caip2: String,
+    pub solana_rpc_url: String,
+    pub treasury_address: String,
+    pub coingecko_api_key: String,
+    pub jupiter_api_key: Option<String>,
+    pub perps: PerpsConfig,
     pub x: XConfig,
     pub privy: PrivyConfig,
+}
+
+#[derive(Clone)]
+pub struct PerpsConfig {
+    pub delegate_keys_secret: String,
+    pub relayer_private_key: String,
+    pub pacifica_api_key: Option<String>,
 }
 
 #[derive(Clone)]
@@ -30,18 +44,31 @@ pub struct PrivyConfig {
 }
 
 impl Config {
+    /// Every binary calls this first, so it also picks the TLS backend: the venue crates pull in
+    /// both rustls providers, and rustls then refuses to choose one itself.
     pub fn load() -> Result<Self> {
+        rustls::crypto::aws_lc_rs::default_provider().install_default().ok();
         dotenvy::from_path(ENV_PATH).ok();
         Ok(Self {
             database_url: required("DATABASE_URL")?,
             redis_url: required("REDIS_URL")?,
             server_url: optional("SERVER_URL").unwrap_or_else(|| "http://localhost:4000".into()),
             client_url: optional("CLIENT_URL").unwrap_or_else(|| "http://localhost:3000".into()),
+            extension_origin: optional("EXTENSION_ORIGIN"),
             port: optional("PORT")
                 .unwrap_or_else(|| "4000".into())
                 .parse()
                 .context("PORT must be a number")?,
             solana_caip2: required("SOLANA_CAIP2")?,
+            solana_rpc_url: required("SOLANA_RPC_URL")?,
+            treasury_address: required("TREASURY_ADDRESS")?,
+            coingecko_api_key: required("COINGECKO_API_KEY")?,
+            jupiter_api_key: optional("JUPITER_API_KEY"),
+            perps: PerpsConfig {
+                delegate_keys_secret: required("DELEGATE_KEYS_SECRET")?,
+                relayer_private_key: required("RELAYER_PRIVATE_KEY")?,
+                pacifica_api_key: optional("PACIFICA_API_KEY"),
+            },
             x: XConfig {
                 client_id: required("X_CLIENT_ID")?,
                 client_secret: required("X_CLIENT_SECRET")?,

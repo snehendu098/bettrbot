@@ -1,4 +1,13 @@
 pub mod account;
+pub mod bot;
+pub mod fees;
+pub mod intent;
+pub mod keys;
+pub mod perps;
+pub mod predict;
 pub mod posts;
+pub mod replies;
 pub mod rules;
+pub mod solana_tx;
+pub mod spot;
 pub mod trading;

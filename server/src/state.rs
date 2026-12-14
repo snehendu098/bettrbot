@@ -7,9 +7,13 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
 use crate::bus::Publisher;
+use crate::clients::coingecko::CoingeckoClient;
+use crate::clients::jupiter::JupiterClient;
 use crate::clients::privy::PrivyClient;
+use crate::clients::solana_rpc::SolanaRpc;
 use crate::clients::x::XClient;
 use crate::config::Config;
+use crate::services::perps::venues::Venues;
 
 const DB_MAX_CONNECTIONS: u32 = 10;
 const DB_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -22,6 +26,11 @@ pub struct AppState {
     pub bus: Publisher,
     pub privy: PrivyClient,
     pub x: XClient,
+    pub coingecko: CoingeckoClient,
+    pub jupiter: JupiterClient,
+    pub rpc: SolanaRpc,
+    pub venues: Arc<Venues>,
+    pub predict: Arc<desk_jup_predict::JupPredict>,
 }
 
 impl AppState {
@@ -41,6 +50,14 @@ impl AppState {
             .context("initialising Privy client")?;
         Ok(Self {
             x: XClient::new(&config.x),
+            coingecko: CoingeckoClient::new(&config.coingecko_api_key),
+            jupiter: JupiterClient::new(config.jupiter_api_key.clone()),
+            rpc: SolanaRpc::new(&config.solana_rpc_url),
+            venues: Arc::new(Venues::new(&config)?),
+            predict: Arc::new(desk_jup_predict::JupPredict::new(desk_jup_predict::Config {
+                api_key: config.jupiter_api_key.clone(),
+                ..desk_jup_predict::Config::new(&config.solana_rpc_url)
+            })),
             bus: Publisher::new(redis.clone()),
             config: Arc::new(config),
             db,

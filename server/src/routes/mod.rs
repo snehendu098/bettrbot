@@ -1,7 +1,9 @@
 mod account;
 mod auth;
 mod health;
+mod perps;
 mod posts;
+mod predict;
 mod webhook;
 
 use axum::Router;
@@ -17,9 +19,17 @@ use crate::state::AppState;
 
 const MAX_BODY_BYTES: usize = 256 * 1024;
 
+/// The web app, plus the browser extension when configured.
+fn allowed_origins(config: &crate::config::Config) -> anyhow::Result<Vec<HeaderValue>> {
+    std::iter::once(&config.client_url)
+        .chain(config.extension_origin.as_ref())
+        .map(|origin| Ok(origin.parse::<HeaderValue>()?))
+        .collect()
+}
+
 pub fn router(state: AppState) -> anyhow::Result<Router> {
     let cors = CorsLayer::new()
-        .allow_origin(state.config.client_url.parse::<HeaderValue>()?)
+        .allow_origin(allowed_origins(&state.config)?)
         .allow_methods([Method::GET, Method::POST, Method::PUT])
         .allow_headers([AUTHORIZATION, CONTENT_TYPE]);
 
@@ -33,6 +43,13 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
             get(account::get_rules).put(account::put_rules),
         )
         .route("/account/bot-signer", post(account::set_bot_signer))
+        .route("/perps/accounts", get(perps::accounts))
+        .route("/perps/phoenix/register", post(perps::register))
+        .route("/perps/phoenix/confirm", post(perps::confirm))
+        .route("/perps/{venue}/setup", post(perps::setup))
+        .route("/perps/{venue}/{direction}", post(perps::move_funds))
+        .route("/predict/search", get(predict::search))
+        .route("/predict/positions", get(predict::positions))
         .route("/posts", get(posts::list))
         .route("/webhooks/x", get(webhook::crc).post(webhook::event))
         .layer(cors)

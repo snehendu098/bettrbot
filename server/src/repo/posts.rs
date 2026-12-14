@@ -28,6 +28,7 @@ pub struct Post {
 #[derive(Debug, Clone, FromRow)]
 pub struct ClaimedPost {
     pub id: Uuid,
+    pub tweet_id: String,
     pub user_id: Uuid,
     pub text: String,
 }
@@ -85,7 +86,7 @@ pub async fn claim(
          WHERE id = $1
            AND (status = 'received'
                 OR (status = 'processing' AND updated_at < now() - make_interval(secs => $2)))
-         RETURNING id, user_id, text",
+         RETURNING id, tweet_id, user_id, text",
     )
     .bind(post_id)
     .bind(lease_secs as f64)

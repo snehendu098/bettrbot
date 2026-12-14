@@ -2,7 +2,11 @@ use anyhow::Result;
 
 use crate::bus::{POSTS_STREAM, PostEvent};
 use crate::repo::posts::{self, ClaimedPost, PostStatus};
-use crate::repo::{rules, wallets};
+use crate::services::intent::{self, Intent, PerpIntent, PredictIntent, SpotIntent};
+use crate::services::perps::{self, PerpError, PerpRequest};
+use crate::services::predict::{self, PredictError, PredictRequest};
+use crate::services::spot::{self, SpotError, SpotRequest};
+use crate::services::{bot, replies};
 use crate::state::AppState;
 
 /// A post stuck in `processing` this long is treated as abandoned by a crashed trader.
@@ -11,33 +15,98 @@ const CLAIM_LEASE_SECS: i64 = 300;
 const STALE_AFTER_SECS: i64 = 30;
 const SWEEP_BATCH: i64 = 100;
 
-/// Errors are returned (not recorded) so the message stays pending on the bus and is retried.
+/// Only bus/DB errors are returned, so the message stays pending and is retried. Trade
+/// errors are recorded and replied to: a trade must never be retried blindly.
 pub async fn handle_post(state: &AppState, event: PostEvent) -> Result<()> {
     let Some(post) = posts::claim(&state.db, event.post_id, CLAIM_LEASE_SECS).await? else {
         tracing::debug!(post_id = %event.post_id, "post already handled");
         return Ok(());
     };
 
-    let reason = rejection_reason(state, &post).await?;
-    posts::finish(&state.db, post.id, PostStatus::Rejected, Some(reason)).await?;
-    tracing::info!(post_id = %post.id, reason, "post rejected");
+    let (status, error, reply) = run(state, &post).await;
+    posts::finish(&state.db, post.id, status, error.as_deref()).await?;
+    tracing::info!(post_id = %post.id, ?status, error, "post handled");
+    if let Err(error) = send_reply(state, &post.tweet_id, &reply).await {
+        tracing::warn!(post_id = %post.id, "reply failed: {error:#}");
+    }
     Ok(())
 }
 
-async fn rejection_reason(state: &AppState, post: &ClaimedPost) -> Result<&'static str> {
-    let is_trading_on = rules::get(&state.db, post.user_id)
-        .await?
-        .is_some_and(|r| r.enabled);
-    if !is_trading_on {
-        return Ok("bot trading is turned off");
+type Outcome = (PostStatus, Option<String>, String);
+
+async fn run(state: &AppState, post: &ClaimedPost) -> Outcome {
+    match intent::parse(&post.text) {
+        Ok(Intent::Spot(intent)) => run_spot(state, post, intent).await,
+        Ok(Intent::Perp(intent)) => run_perp(state, post, intent).await,
+        Ok(Intent::Predict(intent)) => run_predict(state, post, intent).await,
+        Err(error) => (
+            PostStatus::Rejected,
+            Some(error.to_string()),
+            replies::invalid_command(&error),
+        ),
     }
-    let has_signer = wallets::find_by_user(&state.db, post.user_id)
-        .await?
-        .is_some_and(|w| w.bot_signer_enabled);
-    if !has_signer {
-        return Ok("bot signer is not granted");
+}
+
+async fn run_spot(state: &AppState, post: &ClaimedPost, intent: SpotIntent) -> Outcome {
+    let request = SpotRequest {
+        user_id: post.user_id,
+        post_id: Some(post.id),
+        intent,
+    };
+    match spot::execute(state, &request).await {
+        Ok(receipt) => (PostStatus::Executed, None, replies::receipt(&receipt)),
+        Err(error) => {
+            let status = match error {
+                SpotError::Internal(_) | SpotError::FailedOnchain(_) => PostStatus::Failed,
+                _ => PostStatus::Rejected,
+            };
+            (status, Some(format!("{error:#}")), replies::spot_error(&error))
+        }
     }
-    Ok("trade intents are not supported yet")
+}
+
+async fn run_perp(state: &AppState, post: &ClaimedPost, intent: PerpIntent) -> Outcome {
+    let request = PerpRequest {
+        user_id: post.user_id,
+        post_id: Some(post.id),
+        intent,
+    };
+    match perps::execute(state, &request).await {
+        Ok(receipt) => (PostStatus::Executed, None, replies::perp_receipt(&receipt)),
+        Err(error) => {
+            let status = match error {
+                PerpError::Internal(_) | PerpError::Venue(_) | PerpError::NotFilled(_) => {
+                    PostStatus::Failed
+                }
+                _ => PostStatus::Rejected,
+            };
+            (status, Some(format!("{error:#}")), replies::perp_error(&error))
+        }
+    }
+}
+
+async fn run_predict(state: &AppState, post: &ClaimedPost, intent: PredictIntent) -> Outcome {
+    let request = PredictRequest {
+        user_id: post.user_id,
+        post_id: Some(post.id),
+        intent,
+    };
+    match predict::execute(state, &request).await {
+        Ok(receipt) => (PostStatus::Executed, None, replies::predict_receipt(&receipt)),
+        Err(error) => {
+            let status = match error {
+                PredictError::Internal(_) | PredictError::Rejected(_) => PostStatus::Failed,
+                _ => PostStatus::Rejected,
+            };
+            (status, Some(format!("{error:#}")), replies::predict_error(&error))
+        }
+    }
+}
+
+async fn send_reply(state: &AppState, tweet_id: &str, text: &str) -> Result<()> {
+    let token = bot::access_token(&state.db, &state.x).await?;
+    state.x.reply(&token, tweet_id, text).await?;
+    Ok(())
 }
 
 pub async fn republish_stale(state: &AppState) -> Result<usize> {

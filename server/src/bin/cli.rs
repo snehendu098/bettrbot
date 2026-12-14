@@ -1,32 +1,299 @@
 use anyhow::{Context, Result, bail};
 use bettr::clients::x::{MENTION_EVENTS, XClient};
 use bettr::config::{Config, required};
-use bettr::repo::bot_state;
+use bettr::repo::{bot_state, users};
+use bettr::services::bot;
+use bettr::services::intent::{self, Intent, PerpIntent, PerpVenue, PredictIntent, SpotIntent};
+use bettr::services::perps::{self, PerpRequest};
+use bettr::services::predict::{self, PredictRequest};
+use bettr::services::replies;
+use bettr::services::spot::safety::Preset;
+use bettr::services::spot::{self, Quote, SpotError, SpotRequest};
+use bettr::state::AppState;
 use sqlx::PgPool;
 
-const USAGE: &str = "usage: cli setup-webhook <public-url>";
-const TOKEN_REFRESH_HELP: &str = "bot token refresh failed. Generate new tokens in the X console, \
-    set REFRESH_TOKEN in main/.env, then delete the 'bot_refresh_token' row in bot_state";
+const USAGE: &str = "usage:
+  cli setup-webhook <public-url>
+  cli spot-quote \"s b BONK 0.01\" [strict|balanced|degen]   (dry run, sends nothing)
+  cli spot-trade <x_username> \"s b BONK 0.01\"              (real trade from the user's wallet)
+  cli perp-quote \"p l SOL 20 3x\" [strict|balanced|degen]    (dry run, sends nothing)
+  cli perp-trade <x_username> \"p l SOL 20 3x\"              (real order through the user's delegate)
+  cli perp-setup-dry <wallet_address>                       (builds the Phoenix setup tx, sends nothing)
+  cli relayer                                               (relayer address and SOL balance)
+  cli predict-sync                                          (refresh the prediction market cache)
+  cli predict-search \"bitcoin 100k\"                        (cached markets with codes)
+  cli predict-quote <wallet_address> \"m y K7Q2 $5\"          (builds + simulates the order, sends nothing)
+  cli predict-trade <x_username> \"m y K7Q2 $5\"             (real order from the user's wallet)";
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [command, url] = args.as_slice() else {
-        bail!(USAGE)
-    };
-    if command != "setup-webhook" {
-        bail!(USAGE);
-    }
-
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let config = Config::load()?;
-    let db = PgPool::connect(&config.database_url).await?;
-    sqlx::migrate!("./migrations").run(&db).await?;
-    register_webhook(&db, &XClient::new(&config.x), url).await
+    match args.as_slice() {
+        ["setup-webhook", url] => {
+            let db = PgPool::connect(&config.database_url).await?;
+            sqlx::migrate!("./migrations").run(&db).await?;
+            register_webhook(&db, &XClient::new(&config.x), url).await
+        }
+        ["spot-quote", command, rest @ ..] => {
+            let preset = parse_preset(rest.first().copied().unwrap_or("strict"))?;
+            spot_quote(&connect(config).await?, command, preset).await
+        }
+        ["spot-trade", username, command] => {
+            spot_trade(&connect(config).await?, username, command).await
+        }
+        ["perp-quote", command, rest @ ..] => {
+            let preset = parse_preset(rest.first().copied().unwrap_or("strict"))?;
+            perp_quote(&connect(config).await?, command, preset).await
+        }
+        ["perp-trade", username, command] => {
+            perp_trade(&connect(config).await?, username, command).await
+        }
+        ["perp-setup-dry", address] => perp_setup_dry(&connect(config).await?, address).await,
+        ["relayer"] => {
+            let state = connect(config).await?;
+            let address = state.venues.relayer.address();
+            println!("relayer {address}, {} lamports", state.rpc.balance(&address).await?);
+            Ok(())
+        }
+        ["predict-sync"] => {
+            let (seen, closed) = predict::sync::sync_markets(&connect(config).await?).await?;
+            println!("{seen} open markets cached, {closed} closed");
+            Ok(())
+        }
+        ["predict-search", text] => {
+            let state = connect(config).await?;
+            for m in predict::search::search_markets(&state, text).await? {
+                println!("{}  yes {:.2} no {:.2}  {} | {}", m.code, m.yes_price, m.no_price, m.event_title, m.title);
+            }
+            Ok(())
+        }
+        ["predict-quote", address, command] => {
+            let state = connect(config).await?;
+            let owner = desk_model::Pubkey::from_base58(address)?;
+            match predict::dry_run_buy(&state, &parse_predict(command)?, &owner).await {
+                Ok((market, prepared)) => println!(
+                    "ok: {} | order {:?}, tx {} bytes (verified + simulated, not sent)",
+                    market.title,
+                    prepared.order_pubkey,
+                    prepared.tx_b64.len() * 3 / 4
+                ),
+                Err(error) => println!("{error:?}\nreply: {}", replies::predict_error(&error)),
+            }
+            Ok(())
+        }
+        ["predict-trade", username, command] => {
+            let state = connect(config).await?;
+            let user_id = users::find_id_by_x_username(&state.db, username.trim_start_matches('@'))
+                .await?
+                .context("no user with that X username has logged in")?;
+            let request = PredictRequest { user_id, post_id: None, intent: parse_predict(command)? };
+            match predict::execute(&state, &request).await {
+                Ok(receipt) => println!("reply: {}", replies::predict_receipt(&receipt)),
+                Err(error) => println!("{error:?}\nreply: {}", replies::predict_error(&error)),
+            }
+            Ok(())
+        }
+        _ => bail!(USAGE),
+    }
+}
+
+async fn connect(config: Config) -> Result<AppState> {
+    let state = AppState::connect(config).await?;
+    state.migrate().await?;
+    Ok(state)
+}
+
+async fn spot_quote(state: &AppState, command: &str, preset: Preset) -> Result<()> {
+    let intent = parse_spot(command)?;
+    let taker = &state.config.treasury_address;
+    let quote = match spot::quote(state, &intent, preset, taker).await {
+        Ok(quote) => quote,
+        Err(error) => {
+            println!("{}", replies::spot_error(&error));
+            return Ok(());
+        }
+    };
+    print_quote(&quote);
+    match spot::build_transaction(state, &quote, taker).await {
+        Ok(tx) => println!("simulated ok as treasury, tx {} bytes (base64)", tx.len()),
+        Err(error) => println!("simulation as treasury: {error:#}"),
+    }
+    Ok(())
+}
+
+async fn perp_quote(state: &AppState, command: &str, preset: Preset) -> Result<()> {
+    let intent = parse_perp(command)?;
+    let candidates = intent.venue.map_or(PerpVenue::ALL.to_vec(), |venue| vec![venue]);
+    let quote = match perps::quote(state, &intent, &candidates, preset).await {
+        Ok(quote) => quote,
+        Err(error) => {
+            println!("{error:?}\nreply: {}", replies::perp_error(&error));
+            return Ok(());
+        }
+    };
+    println!(
+        "{} {:?} {}x on {}: size {} at venue ${} vs Coingecko ${}",
+        quote.symbol,
+        quote.side,
+        quote.leverage,
+        quote.venue.name(),
+        quote.size,
+        quote.venue_price,
+        quote.coingecko_price
+    );
+    println!(
+        "funding {:?}, daily vol {:?}, liq ~{:?}",
+        quote.funding_rate,
+        quote.daily_volatility,
+        perps::rough_liquidation_price(quote.side, quote.venue_price, quote.leverage)
+    );
+    println!("allowed: {}, reasons: {:?}", quote.verdict.is_allowed, quote.verdict.reasons);
+    Ok(())
+}
+
+async fn perp_setup_dry(state: &AppState, address: &str) -> Result<()> {
+    use desk_model::{Pubkey, Venue};
+    let owner = Pubkey::from_base58(address)?;
+    let phoenix = &state.venues.phoenix;
+    match phoenix.account(&owner).await {
+        Err(desk_model::Error::NotOnboarded) => {
+            let register = phoenix.prepare_register(&owner).await?;
+            println!("not registered: register tx ok, trader pda {}", register.trader_pda);
+        }
+        Err(error) => bail!(error),
+        Ok(account) => {
+            let delegate = state.venues.relayer.address();
+            let wire = phoenix.delegate_tx(&owner, &Pubkey::from_base58(&delegate)?, None).await?;
+            println!("registered (equity ${}): delegate tx ok, {} bytes", account.equity_usd, wire.len());
+        }
+    }
+    Ok(())
+}
+
+async fn perp_trade(state: &AppState, username: &str, command: &str) -> Result<()> {
+    let user_id = users::find_id_by_x_username(&state.db, username.trim_start_matches('@'))
+        .await?
+        .context("no user with that X username has logged in")?;
+    let request = PerpRequest { user_id, post_id: None, intent: parse_perp(command)? };
+    match perps::execute(state, &request).await {
+        Ok(receipt) => println!("reply: {}", replies::perp_receipt(&receipt)),
+        Err(error) => println!("{error:?}\nreply: {}", replies::perp_error(&error)),
+    }
+    Ok(())
+}
+
+fn parse_predict(command: &str) -> Result<PredictIntent> {
+    match intent::parse(command) {
+        Ok(Intent::Predict(intent)) => Ok(intent),
+        Ok(_) => bail!("not a prediction command"),
+        Err(error) => bail!(replies::invalid_command(&error)),
+    }
+}
+
+fn parse_perp(command: &str) -> Result<PerpIntent> {
+    match intent::parse(command) {
+        Ok(Intent::Perp(intent)) => Ok(intent),
+        Ok(_) => bail!("not a perp command"),
+        Err(error) => bail!(replies::invalid_command(&error)),
+    }
+}
+
+async fn spot_trade(state: &AppState, username: &str, command: &str) -> Result<()> {
+    let user_id = users::find_id_by_x_username(&state.db, username.trim_start_matches('@'))
+        .await?
+        .context("no user with that X username has logged in")?;
+    let request = SpotRequest {
+        user_id,
+        post_id: None,
+        intent: parse_spot(command)?,
+    };
+    match spot::execute(state, &request).await {
+        Ok(receipt) => {
+            print_quote(&receipt.quote);
+            println!(
+                "signature: {} (confirmed: {})",
+                receipt.signature, receipt.is_confirmed
+            );
+            println!("reply: {}", replies::receipt(&receipt));
+        }
+        Err(SpotError::Internal(error)) => return Err(error),
+        Err(error) => println!("{}", replies::spot_error(&error)),
+    }
+    Ok(())
+}
+
+fn print_quote(quote: &Quote) {
+    let market = &quote.market;
+    println!(
+        "token: {} {} (decimals {})",
+        market.info.symbol, market.info.address, market.info.decimals
+    );
+    println!("price: ${} | SOL ${}", market.token_usd, market.sol_usd);
+    if let Some(pool) = &market.pool {
+        println!(
+            "deepest pool: {} on {} (${} liquidity)",
+            pool.address,
+            pool.dex,
+            pool.reserve_usd.round()
+        );
+    }
+    println!(
+        "safety: allowed={} {:?}",
+        market.verdict.is_allowed, market.verdict.reasons
+    );
+    for provider_quote in &quote.quotes {
+        match &provider_quote.build {
+            Ok(build) => {
+                let hops: Vec<&str> = build
+                    .route_plan
+                    .iter()
+                    .map(|s| s.swap_info.label.as_str())
+                    .collect();
+                println!(
+                    "  {:<8} out={} via {:?}",
+                    provider_quote.provider.name(),
+                    build.out_amount,
+                    hops
+                );
+            }
+            Err(error) => println!("  {:<8} error: {}", provider_quote.provider.name(), error),
+        }
+    }
+    let route = &quote.route;
+    println!(
+        "chosen: {} (pinned to CG pool: {})",
+        route.provider.name(),
+        route.pinned
+    );
+    println!(
+        "sol leg: {} lamports | token leg: {} raw",
+        quote.sol_lamports, quote.token_raw
+    );
+    println!(
+        "deviation vs CG: {}% | fee: {} lamports",
+        (quote.deviation * rust_decimal::Decimal::ONE_HUNDRED).round_dp(2),
+        quote.fee_lamports
+    );
+}
+
+fn parse_spot(command: &str) -> Result<SpotIntent> {
+    match intent::parse(command) {
+        Ok(Intent::Spot(intent)) => Ok(intent),
+        Ok(_) => bail!("not a spot command"),
+        Err(error) => bail!(replies::invalid_command(&error)),
+    }
+}
+
+fn parse_preset(value: &str) -> Result<Preset> {
+    serde_json::from_value(serde_json::Value::String(value.to_owned()))
+        .context("preset must be strict, balanced or degen")
 }
 
 async fn register_webhook(db: &PgPool, x: &XClient, public_url: &str) -> Result<()> {
     let bearer = required("BOT_BEARER_TOKEN")?;
-    let bot_token = refresh_bot_token(db, x).await?;
+    let bot_token = bot::access_token(db, x).await?;
 
     let bot = x.me(&bot_token).await?;
     bot_state::set(db, bot_state::BOT_ID, &bot.id).await?;
@@ -59,20 +326,4 @@ async fn register_webhook(db: &PgPool, x: &XClient, public_url: &str) -> Result<
         }
     }
     Ok(())
-}
-
-/// X rotates the refresh token on every use, so .env only seeds it; the live token lives in Postgres.
-async fn refresh_bot_token(db: &PgPool, x: &XClient) -> Result<String> {
-    let refresh_token = match bot_state::get(db, bot_state::BOT_REFRESH_TOKEN).await? {
-        Some(token) => token,
-        None => required("REFRESH_TOKEN")?,
-    };
-    let token = x
-        .refresh(&refresh_token)
-        .await
-        .context(TOKEN_REFRESH_HELP)?;
-    if let Some(rotated) = &token.refresh_token {
-        bot_state::set(db, bot_state::BOT_REFRESH_TOKEN, rotated).await?;
-    }
-    Ok(token.access_token)
 }

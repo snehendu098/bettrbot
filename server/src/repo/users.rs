@@ -47,3 +47,13 @@ pub async fn find_id_by_x_user_id(
         .fetch_optional(db)
         .await
 }
+
+pub async fn find_id_by_x_username(
+    db: impl PgExecutor<'_>,
+    x_username: &str,
+) -> sqlx::Result<Option<Uuid>> {
+    sqlx::query_scalar("SELECT id FROM users WHERE lower(x_username) = lower($1)")
+        .bind(x_username)
+        .fetch_optional(db)
+        .await
+}

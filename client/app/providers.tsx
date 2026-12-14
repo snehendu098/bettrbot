@@ -1,6 +1,7 @@
 "use client";
 
 import { PrivyProvider } from "@privy-io/react-auth";
+import { MotionConfig } from "motion/react";
 
 import { PRIVY_APP_ID } from "@/lib/config";
 
@@ -17,7 +18,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         },
       }}
     >
-      {children}
+      <MotionConfig reducedMotion="user">{children}</MotionConfig>
     </PrivyProvider>
   );
 }

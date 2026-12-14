@@ -20,6 +20,7 @@ pub const MENTION_EVENTS: [&str; 2] = ["post.mention.create", "post.reply.create
 pub struct Token {
     pub access_token: String,
     pub refresh_token: Option<String>,
+    pub expires_in: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +46,11 @@ pub struct Event {
 pub struct EventData {
     pub event_type: String,
     pub payload: Option<Tweet>,
+}
+
+#[derive(Deserialize)]
+struct Created {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +167,20 @@ impl XClient {
             .send()
             .await?;
         parse(res).await
+    }
+
+    /// Posts `text` as the bot, replying to `in_reply_to`. Replies must not contain URLs:
+    /// X bills posts with links at a much higher rate.
+    pub async fn reply(&self, user_token: &str, in_reply_to: &str, text: &str) -> Result<String> {
+        let body = json!({ "text": text, "reply": { "in_reply_to_tweet_id": in_reply_to } });
+        let res = self
+            .http
+            .post(format!("{API_URL}/tweets"))
+            .bearer_auth(user_token)
+            .json(&body)
+            .send()
+            .await?;
+        Ok(parse::<Data<Created>>(res).await?.data.id)
     }
 
     /// `None` means a malformed token, which X's docs say to reject without signing.
