@@ -1,18 +1,107 @@
-export const BOT = "bettrbot0";
+// Mirrors the bot's grammar (server/src/services/intent.rs):
+//   s b|s <token> <amount>
+//   p l|s <coin> <usd margin> <lev>x [pac|phx]   ·   p c <coin> [pac|phx]
+//   m y|n <code> $<usd>                           ·   m c <code>
 
+export const BOT = "bettrbot0";
 export const CODE = /^[0-9A-HJKMNP-TV-Z]{4}$/;
-// Words after "m y|n|c" up to the caret, stopping at "$" (the amount follows the code).
-const COMMAND = new RegExp(`@${BOT}\\s+m\\s+[ync]\\s+([^$\\n]*?)\\s*$`, "i");
+const MENTION = new RegExp(`@${BOT}(?![A-Za-z0-9_])`, "gi");
+
+/** A command template offered right after the mention. */
+export type Template = { insert: string; label: string; example: string };
+export const TEMPLATES: Template[] = [
+  { insert: "s b ", label: "Buy a token with SOL", example: "s b BONK 0.1" },
+  { insert: "s s ", label: "Sell a token", example: "s s BONK 1000000" },
+  { insert: "p l ", label: "Open a perp long", example: "p l SOL 10 5x" },
+  { insert: "p s ", label: "Open a perp short", example: "p s BTC 10 3x" },
+  { insert: "p c ", label: "Close a perp", example: "p c SOL" },
+  { insert: "m y ", label: "Bet Yes on a market", example: "m y K7Q2 $5" },
+  { insert: "m n ", label: "Bet No on a market", example: "m n K7Q2 $5" },
+  { insert: "m c ", label: "Sell a prediction", example: "m c K7Q2" },
+];
 
 /**
- * Given compose text up to the caret, returns the words to search and their [start, end) span
- * (end includes trailing spaces, so replacing the span with "CODE " leaves one space).
+ * What to suggest at the caret. `start`/`end` is the span (in the text before the caret) that a
+ * pick replaces; `end` is always the caret.
  */
-export function parseCommand(before: string): { words: string; start: number; end: number } | null {
-  const m = COMMAND.exec(before);
-  if (!m) return null;
-  const words = m[1];
-  if (words.length < 2 || CODE.test(words)) return null;
-  const start = before.trimEnd().length - words.length;
-  return { words, start, end: before.length };
+export type Context =
+  | { kind: "template"; q: string; start: number; end: number }
+  | { kind: "token"; q: string; start: number; end: number }
+  | { kind: "perp"; q: string; start: number; end: number }
+  | { kind: "leverage"; q: string; symbol: string; start: number; end: number }
+  | { kind: "market"; q: string; start: number; end: number }
+  | { kind: "hint"; text: string };
+
+/** Start index of the command text after the last @bettrbot0 mention (before the caret). */
+function commandStart(before: string): number | null {
+  let at: number | null = null;
+  for (const m of before.matchAll(MENTION)) at = m.index! + m[0].length;
+  return at;
 }
+
+export function parseContext(before: string): Context | null {
+  const at = commandStart(before);
+  if (at === null || !/^\s/.test(before.slice(at))) return null;
+  const tail = before.slice(at);
+  const words = tail.trim() ? tail.trim().split(/\s+/) : [];
+  const atSpace = /\s$/.test(tail);
+  const partial = atSpace ? "" : (words.pop() ?? "");
+  const partialStart = before.length - partial.length;
+  const [product, verb] = words.map((w) => w.toLowerCase());
+  const n = words.length;
+
+  // "@bettrbot0 ", "@bettrbot0 s", "@bettrbot0 s " → command templates.
+  if (n === 0 || (n === 1 && "spm".includes(product) && partial.length <= 1)) {
+    const typed = [...words, partial].join(" ").toLowerCase();
+    const cmdStart = before.length - tail.trimStart().length;
+    return { kind: "template", q: typed, start: cmdStart, end: before.length };
+  }
+
+  if (product === "s" && (verb === "b" || verb === "s")) {
+    if (n === 2) return partial ? { kind: "token", q: partial.replace(/^\$/, ""), start: partialStart, end: before.length } : { kind: "hint", text: "Token symbol or contract address" };
+    if (n === 3) return { kind: "hint", text: verb === "b" ? "Amount of SOL to spend, e.g. 0.1" : "Amount of tokens to sell" };
+    return null;
+  }
+
+  if (product === "p" && (verb === "l" || verb === "s" || verb === "c")) {
+    if (n === 2) return { kind: "perp", q: partial.replace(/^\$/, "").toUpperCase(), start: partialStart, end: before.length };
+    if (verb === "c") return n === 3 ? { kind: "hint", text: "Optional venue: pac or phx" } : null;
+    if (n === 3) return { kind: "hint", text: "Margin in USD, e.g. 10" };
+    if (n === 4) return { kind: "leverage", q: partial.toLowerCase(), symbol: words[2].replace(/^\$/, "").toUpperCase(), start: partialStart, end: before.length };
+    if (n === 5) return { kind: "hint", text: "Optional venue: pac or phx" };
+    return null;
+  }
+
+  if (product === "m" && (verb === "y" || verb === "n" || verb === "c")) {
+    // Market search spans several words, up to a "$" amount.
+    const rest = [...words.slice(2), partial].join(" ").trim();
+    if (rest.includes("$")) return null;
+    const codeTyped = words.length >= 3 && CODE.test(words[2].toUpperCase());
+    if (n === 2 && CODE.test(partial.toUpperCase())) return null; // a code is being typed, not a search
+    if (codeTyped) return verb === "c" || words.length > 3 ? null : { kind: "hint", text: "Amount in USD, e.g. $5 (min $5)" };
+    if (!rest) return { kind: "hint", text: "A few words about the market, e.g. bitcoin 100k" };
+    if (rest.length < 2) return null;
+    const restStart = before.trimEnd().length - rest.length;
+    return { kind: "market", q: rest, start: restStart, end: before.length };
+  }
+
+  return null;
+}
+
+/** True when the whole command after the mention has the shape of a full command (server validates values). */
+export function isComplete(text: string): boolean {
+  const at = commandStart(text);
+  if (at === null) return false;
+  const cmd = text.slice(at).trim().replace(/\s+/g, " ");
+  const num = String.raw`\$?\d*\.?\d+`;
+  const venue = String.raw`( (pac|pacifica|phx|phoenix))?`;
+  return [
+    new RegExp(`^s [bs] \\$?[A-Za-z0-9]{1,44} \\d*\\.?\\d+$`, "i"),
+    new RegExp(`^p [ls] \\$?[A-Za-z0-9]{1,12} ${num} \\d{1,3}x${venue}$`, "i"),
+    new RegExp(`^p c \\$?[A-Za-z0-9]{1,12}${venue}$`, "i"),
+    new RegExp(`^m [yn] [0-9A-Za-z]{4} ${num}$`, "i"),
+    new RegExp(`^m c [0-9A-Za-z]{4}$`, "i"),
+  ].some((r) => r.test(cmd));
+}
+
+export const LEVERAGES = [2, 3, 5, 10, 20];

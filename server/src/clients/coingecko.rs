@@ -136,14 +136,61 @@ struct TokenPriceAttributes {
 pub struct CoingeckoClient {
     http: reqwest::Client,
     api_key: String,
+    /// Token names/symbols/logos barely change; cached for the process lifetime.
+    meta_cache: std::sync::Arc<std::sync::Mutex<HashMap<String, TokenMeta>>>,
 }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TokenQuote {
+    pub price_usd: f64,
+    pub change_24h: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TokenMeta {
+    pub symbol: String,
+    pub name: String,
+    pub image: Option<String>,
+}
+
+/// Max addresses per onchain batch call.
+const BATCH: usize = 30;
 
 impl CoingeckoClient {
     pub fn new(api_key: &str) -> Self {
         Self {
             http: reqwest::Client::new(),
             api_key: api_key.to_owned(),
+            meta_cache: Default::default(),
         }
+    }
+
+    /// USD price and 24h change per mint; mints Coingecko can't price are absent.
+    pub async fn token_quotes(&self, mints: &[String]) -> Result<HashMap<String, TokenQuote>> {
+        let mut quotes = HashMap::new();
+        for chunk in mints.chunks(BATCH) {
+            let path = format!(
+                "/onchain/simple/networks/{NETWORK}/token_price/{}?include_24hr_price_change=true",
+                chunk.join(",")
+            );
+            quotes.extend(parse_quotes(&self.get::<serde_json::Value>(&path).await?));
+        }
+        Ok(quotes)
+    }
+
+    /// Symbol, name and logo per mint (cached).
+    pub async fn token_meta(&self, mints: &[String]) -> Result<HashMap<String, TokenMeta>> {
+        let missing: Vec<String> = {
+            let cache = self.meta_cache.lock().expect("meta cache poisoned");
+            mints.iter().filter(|m| !cache.contains_key(*m)).cloned().collect()
+        };
+        for chunk in missing.chunks(BATCH) {
+            let path = format!("/onchain/networks/{NETWORK}/tokens/multi/{}", chunk.join(","));
+            let fetched = parse_meta(&self.get::<serde_json::Value>(&path).await?);
+            self.meta_cache.lock().expect("meta cache poisoned").extend(fetched);
+        }
+        let cache = self.meta_cache.lock().expect("meta cache poisoned");
+        Ok(mints.iter().filter_map(|m| Some((m.clone(), cache.get(m)?.clone()))).collect())
     }
 
     /// Solana tokens whose symbol matches exactly, deepest liquidity first.
@@ -293,9 +340,65 @@ fn rank_symbol_matches(
     matches
 }
 
+fn number(value: &serde_json::Value) -> Option<f64> {
+    value.as_str().and_then(|s| s.parse().ok()).or_else(|| value.as_f64())
+}
+
+fn parse_quotes(body: &serde_json::Value) -> HashMap<String, TokenQuote> {
+    let attributes = &body["data"]["attributes"];
+    let Some(prices) = attributes["token_prices"].as_object() else {
+        return HashMap::new();
+    };
+    prices
+        .iter()
+        .filter_map(|(mint, price)| {
+            let quote = TokenQuote {
+                price_usd: number(price)?,
+                change_24h: number(&attributes["h24_price_change_percentage"][mint]),
+            };
+            Some((mint.clone(), quote))
+        })
+        .collect()
+}
+
+fn parse_meta(body: &serde_json::Value) -> HashMap<String, TokenMeta> {
+    body["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|token| {
+            let a = &token["attributes"];
+            let meta = TokenMeta {
+                symbol: a["symbol"].as_str()?.to_owned(),
+                name: a["name"].as_str().unwrap_or_default().to_owned(),
+                // Coingecko returns the literal "missing.png" when there is no logo.
+                image: a["image_url"].as_str().filter(|u| u.starts_with("http")).map(str::to_owned),
+            };
+            Some((a["address"].as_str()?.to_owned(), meta))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_batch_quotes_and_token_metadata() {
+        let prices = serde_json::json!({"data": {"attributes": {
+            "token_prices": {"MintA": "1.25", "MintB": null},
+            "h24_price_change_percentage": {"MintA": "-3.5"}}}});
+        let quotes = parse_quotes(&prices);
+        assert_eq!(quotes.get("MintA"), Some(&TokenQuote { price_usd: 1.25, change_24h: Some(-3.5) }));
+        assert!(!quotes.contains_key("MintB"), "unpriced tokens dropped");
+
+        let multi = serde_json::json!({"data": [{"attributes": {
+            "address": "MintA", "name": "Alpha", "symbol": "ALP", "image_url": "missing.png"}},
+            {"attributes": {"address": "MintC", "name": "Gamma", "symbol": "GAM", "image_url": "https://x/c.png"}}]});
+        let meta = parse_meta(&multi);
+        assert_eq!(meta["MintA"], TokenMeta { symbol: "ALP".into(), name: "Alpha".into(), image: None });
+        assert_eq!(meta["MintC"].image.as_deref(), Some("https://x/c.png"));
+    }
 
     const SEARCH_FIXTURE: &str = r#"{
       "data": [

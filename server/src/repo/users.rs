@@ -57,3 +57,9 @@ pub async fn find_id_by_x_username(
         .fetch_optional(db)
         .await
 }
+
+pub async fn all(db: impl PgExecutor<'_>) -> sqlx::Result<Vec<User>> {
+    sqlx::query_as("SELECT id, privy_did, x_user_id, x_username FROM users")
+        .fetch_all(db)
+        .await
+}

@@ -1,6 +1,8 @@
 mod account;
 mod auth;
+mod extension;
 mod health;
+mod live;
 mod perps;
 mod posts;
 mod predict;
@@ -51,6 +53,15 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/predict/search", get(predict::search))
         .route("/predict/positions", get(predict::positions))
         .route("/posts", get(posts::list))
+        .route("/events", get(live::events))
+        .route("/preview", post(extension::preview))
+        .route("/tokens/search", get(extension::search_tokens))
+        .route("/perps/markets", get(extension::perp_markets))
+        .route("/copy", get(extension::copyable))
+        .route("/holdings", get(live::holdings))
+        .route("/activity", get(live::activity))
+        .route("/portfolio", get(live::portfolio))
+        .route("/config/public", get(live::public_config))
         .route("/webhooks/x", get(webhook::crc).post(webhook::event))
         .layer(cors)
         .layer(RequestBodyLimitLayer::new(MAX_BODY_BYTES))

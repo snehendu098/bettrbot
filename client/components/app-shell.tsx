@@ -1,14 +1,14 @@
 "use client";
 
-import { useLogin, useLogout, usePrivy } from "@privy-io/react-auth";
+import { useLogout, usePrivy } from "@privy-io/react-auth";
 import { motion } from "motion/react";
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "cn";
 
 import { AccountMenu } from "@/components/account-menu";
-import { Button } from "@/components/ui/button";
+import { Logo } from "@/components/logo";
+import { Onboarding, useOnboarding } from "@/components/onboarding/onboarding";
 import { useAccount } from "@/hooks/use-account";
 
 const NAV = [
@@ -18,35 +18,20 @@ const NAV = [
   { href: "/history", label: "History" },
 ];
 
-function Logo({ size = 28 }: { size?: number }) {
-  return (
-    <span className="flex items-center gap-2">
-      <Image src="/logo.png" alt="" width={size} height={size} priority />
-      <span className="text-xl font-semibold tracking-tight text-brand">bettr</span>
-    </span>
-  );
-}
-
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user } = usePrivy();
-  const { isReady, isAuthenticated, account } = useAccount();
-  const { login } = useLogin();
+  const accountState = useAccount();
+  const { account } = accountState;
+  const onboarding = useOnboarding(accountState);
   const { logout } = useLogout();
   const pathname = usePathname();
 
   // Always render children: Next drops segments a layout omits (instant-navigation validation).
-  const isIn = isReady && isAuthenticated;
+  const isIn = onboarding.step === null;
 
   return (
     <>
-      {isReady && !isAuthenticated && (
-        <div className="flex-1 flex flex-col items-center justify-center gap-6">
-          <Logo size={48} />
-          <Button size="lg" className="rounded-full px-5" onClick={() => login()}>
-            Log in with X
-          </Button>
-        </div>
-      )}
+      <Onboarding state={onboarding} />
       <header hidden={!isIn} className="sticky top-0 z-40 px-4 pt-4">
         <nav className="mx-auto max-w-6xl h-14 pl-5 pr-2 flex items-center rounded-full border bg-card/80 backdrop-blur shadow-xs">
           <Link href="/" aria-label="bettr home">

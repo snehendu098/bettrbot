@@ -1,10 +1,14 @@
 pub mod account;
+pub mod activity;
 pub mod bot;
 pub mod fees;
+pub mod holdings;
 pub mod intent;
 pub mod keys;
 pub mod perps;
+pub mod portfolio;
 pub mod predict;
+pub mod preview;
 pub mod posts;
 pub mod replies;
 pub mod rules;

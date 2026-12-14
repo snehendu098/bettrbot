@@ -85,6 +85,8 @@ pub struct PerpRequest {
     pub user_id: Uuid,
     pub post_id: Option<Uuid>,
     pub intent: PerpIntent,
+    /// Run every check, then stop before signing (previews). `DRY_RUN` forces it too.
+    pub dry_run: bool,
 }
 
 /// Coingecko's view of a coin's perps: venue tickers, fair price and daily volatility.
@@ -336,7 +338,7 @@ async fn send(
     quote: Option<Quote>,
     sol_usd: Decimal,
 ) -> Result<Receipt, PerpError> {
-    if state.config.dry_run {
+    if request.dry_run || state.config.dry_run {
         return Err(SpotError::DryRun(order.preview()).into());
     }
     let account = repo::account(&state.db, request.user_id, order.venue)

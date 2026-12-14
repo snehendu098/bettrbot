@@ -20,6 +20,8 @@ const USAGE: &str = "usage:
   cli perp-trade <x_username> \"p l SOL 20 3x\"              (real order through the user's delegate)
   cli perp-setup-dry <wallet_address>                       (builds the Phoenix setup tx, sends nothing)
   cli relayer                                               (relayer address and SOL balance)
+  cli preview <x_username> \"s b BONK 0.1\"                   (what the bot would reply; never trades)
+  cli live-view <x_username>                                (holdings + latest activity JSON, as the app sees them)
   cli predict-sync                                          (refresh the prediction market cache)
   cli predict-search \"bitcoin 100k\"                        (cached markets with codes)
   cli predict-quote <wallet_address> \"m y K7Q2 $5\"          (builds + simulates the order, sends nothing)
@@ -88,11 +90,41 @@ async fn main() -> Result<()> {
             let user_id = users::find_id_by_x_username(&state.db, username.trim_start_matches('@'))
                 .await?
                 .context("no user with that X username has logged in")?;
-            let request = PredictRequest { user_id, post_id: None, intent: parse_predict(command)? };
+            let request = PredictRequest { user_id, post_id: None, intent: parse_predict(command)?, dry_run: false };
             match predict::execute(&state, &request).await {
                 Ok(receipt) => println!("reply: {}", replies::predict_receipt(&receipt)),
                 Err(error) => println!("{error:?}\nreply: {}", replies::predict_error(&error)),
             }
+            Ok(())
+        }
+        ["perp-markets"] => {
+            use desk_model::Venue as _;
+            let state = connect(config).await?;
+            for m in state.venues.phoenix.markets().await? {
+                println!("{} max {:?}x", m.symbol, m.max_leverage);
+            }
+            Ok(())
+        }
+        ["preview", username, command] => {
+            let state = connect(config).await?;
+            let user_id = users::find_id_by_x_username(&state.db, username.trim_start_matches('@'))
+                .await?
+                .context("no user with that X username has logged in")?;
+            let preview = bettr::services::preview::preview(&state, user_id, command).await;
+            println!("{}", serde_json::to_string_pretty(&preview)?);
+            Ok(())
+        }
+        ["live-view", username] => {
+            let state = connect(config).await?;
+            let user_id = users::find_id_by_x_username(&state.db, username.trim_start_matches('@'))
+                .await?
+                .context("no user with that X username has logged in")?;
+            let user = users::all(&state.db).await?.into_iter().find(|u| u.id == user_id).context("user vanished")?;
+            let wallet = bettr::repo::wallets::find_by_user(&state.db, user_id).await?.context("no wallet")?;
+            let holdings = bettr::services::holdings::load(&state, &user, &wallet).await?;
+            println!("{}", serde_json::to_string_pretty(&holdings)?);
+            let feed = bettr::services::activity::list(&state, &wallet, chrono::Utc::now(), 5).await?;
+            println!("{}", serde_json::to_string_pretty(&feed)?);
             Ok(())
         }
         _ => bail!(USAGE),
@@ -176,7 +208,7 @@ async fn perp_trade(state: &AppState, username: &str, command: &str) -> Result<(
     let user_id = users::find_id_by_x_username(&state.db, username.trim_start_matches('@'))
         .await?
         .context("no user with that X username has logged in")?;
-    let request = PerpRequest { user_id, post_id: None, intent: parse_perp(command)? };
+    let request = PerpRequest { user_id, post_id: None, intent: parse_perp(command)?, dry_run: false };
     match perps::execute(state, &request).await {
         Ok(receipt) => println!("reply: {}", replies::perp_receipt(&receipt)),
         Err(error) => println!("{error:?}\nreply: {}", replies::perp_error(&error)),
@@ -208,6 +240,7 @@ async fn spot_trade(state: &AppState, username: &str, command: &str) -> Result<(
         user_id,
         post_id: None,
         intent: parse_spot(command)?,
+        dry_run: false,
     };
     match spot::execute(state, &request).await {
         Ok(receipt) => {

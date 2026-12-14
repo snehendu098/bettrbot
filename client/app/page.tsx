@@ -1,7 +1,7 @@
 "use client";
 
 import { usePrivy } from "@privy-io/react-auth";
-import { ArrowDownToLine, ArrowUpFromLine, AtSign } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, AtSign, Wallet, X } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useState } from "react";
@@ -11,13 +11,17 @@ import { PortfolioChart } from "@/components/portfolio-chart";
 import { Positions } from "@/components/positions";
 import { DepositDialog, WithdrawDialog } from "@/components/wallet-dialogs";
 import { BOT_USERNAME } from "@/lib/config";
-import { ACTIVITY } from "@/lib/mock";
+import { Cmd, Empty, ErrorState, SkeletonRows } from "@/components/ui/states";
+import { useActivity, useHoldings } from "@/hooks/use-data";
+import { useStoredFlag } from "@/hooks/use-stored-flag";
+import { SOL_MINT } from "@/lib/api";
+import { useTokenRefs } from "@/hooks/use-token-images";
 
-const focus = "outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 focus-visible:ring-offset-2";
+const focus = "outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-2 ring-offset-background";
 const press = { whileTap: { scale: 0.98 }, transition: { type: "spring", duration: 0.25, bounce: 0.3 } } as const;
-const tile = `flex h-32 cursor-pointer bg-brand transition-colors duration-150 hover:bg-brand/90 flex-col items-start justify-between rounded-3xl p-4 text-base font-medium text-neutral-50 disabled:cursor-not-allowed disabled:opacity-60 ${focus}`;
+const tile = `flex h-32 cursor-pointer bg-primary transition-colors duration-150 hover:bg-primary/90 dark:bg-neutral-800 dark:text-neutral-50 dark:hover:bg-neutral-700 flex-col items-start justify-between rounded-3xl p-4 text-base font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60 ${focus}`;
 // Icon disc inside each tile.
-const orb = "grid size-11 place-items-center rounded-full bg-white/10 [&_svg]:size-5 [&_svg]:stroke-[1.5]";
+const orb = "grid size-11 place-items-center rounded-full bg-primary-foreground/10 dark:bg-white/10 [&_svg]:size-5 [&_svg]:stroke-[1.5]";
 
 export default function Portfolio() {
   const { user } = usePrivy();
@@ -26,6 +30,8 @@ export default function Portfolio() {
   const onOpenChange = (o: boolean) => !o && setDialog(null);
 
   return (
+    <>
+    <EmptyWalletBanner wallet={wallet} onAddFunds={() => setDialog("deposit")} />
     <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1fr)_340px]">
       <section aria-label="Portfolio value" className="min-w-0">
         <PortfolioChart />
@@ -71,11 +77,42 @@ export default function Portfolio() {
             View all
           </Link>
         </div>
-        <p className="text-sm text-muted-foreground">{ACTIVITY.length} transactions in the last 7 days</p>
+        <p className="text-sm text-muted-foreground">Latest swaps, positions and transfers</p>
         <div className="mt-2">
-          <ActivityList items={ACTIVITY} />
+          <RecentActivity />
         </div>
       </section>
     </div>
+    </>
   );
+}
+
+function EmptyWalletBanner({ wallet, onAddFunds }: { wallet?: string; onAddFunds: () => void }) {
+  const sol = useHoldings().data?.tokens.find((t) => t.mint === SOL_MINT)?.balance;
+  const [dismissed, dismiss] = useStoredFlag(wallet ? `bettr:empty-banner-dismissed:${wallet}` : null);
+  if (sol !== 0 || dismissed) return null;
+  return (
+    <div role="status" className="mb-6 flex items-center gap-3 rounded-2xl border bg-muted/60 py-2 pl-4 pr-2 text-sm">
+      <Wallet className="size-4 shrink-0 text-muted-foreground" />
+      <span className="flex-1">
+        <span className="font-medium">Wallet empty:</span> add funds to start trading.
+      </span>
+      <button onClick={onAddFunds} className={`cursor-pointer rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 ${focus}`}>
+        Add funds
+      </button>
+      <button onClick={dismiss} aria-label="Dismiss" className={`grid size-8 cursor-pointer place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground ${focus}`}>
+        <X className="size-4" />
+      </button>
+    </div>
+  );
+}
+
+function RecentActivity() {
+  const { data, error, loading, retry } = useActivity();
+  const refs = useTokenRefs();
+  if (loading) return <SkeletonRows rows={5} />;
+  if (error) return <ErrorState what="activity" onRetry={retry} />;
+  if (!data?.length)
+    return <Empty title="No activity yet" hint={<>Tweet <Cmd>@{BOT_USERNAME} s b BONK 0.1</Cmd> to make your first trade.</>} />;
+  return <ActivityList items={data.slice(0, 8)} refs={refs} />;
 }

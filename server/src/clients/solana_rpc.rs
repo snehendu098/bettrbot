@@ -19,6 +19,15 @@ pub enum Confirmation {
     Unknown,
 }
 
+#[derive(Debug, Clone)]
+pub struct TokenHolding {
+    pub mint: String,
+    pub raw: u64,
+    pub decimals: u8,
+    /// Owning token program (Token or Token-2022).
+    pub program: String,
+}
+
 #[derive(Clone)]
 pub struct SolanaRpc {
     http: reqwest::Client,
@@ -67,22 +76,42 @@ impl SolanaRpc {
 
     /// Raw balance of `mint` across the owner's token accounts (both token programs).
     pub async fn token_balance(&self, owner: &str, mint: &str) -> Result<u64> {
-        let mut total = 0u64;
+        Ok(self
+            .token_accounts(owner)
+            .await?
+            .into_iter()
+            .find(|t| t.mint == mint)
+            .map_or(0, |t| t.raw))
+    }
+
+    /// Non-empty token holdings by mint, summed across accounts, for both token programs.
+    pub async fn token_accounts(&self, owner: &str) -> Result<Vec<TokenHolding>> {
+        let mut holdings: Vec<TokenHolding> = Vec::new();
         for program in TOKEN_PROGRAMS {
             let params = json!([owner, { "programId": program }, { "encoding": "jsonParsed" }]);
             let result: Value = self.call("getTokenAccountsByOwner", params).await?;
             for account in result["value"].as_array().into_iter().flatten() {
                 let info = &account["account"]["data"]["parsed"]["info"];
-                if info["mint"].as_str() == Some(mint) {
-                    let amount: u64 = info["tokenAmount"]["amount"]
-                        .as_str()
-                        .unwrap_or("0")
-                        .parse()?;
-                    total = total.saturating_add(amount);
+                let (Some(mint), Some(raw), Some(decimals)) = (
+                    info["mint"].as_str(),
+                    info["tokenAmount"]["amount"].as_str().and_then(|a| a.parse::<u64>().ok()),
+                    info["tokenAmount"]["decimals"].as_u64(),
+                ) else {
+                    continue;
+                };
+                match holdings.iter_mut().find(|h| h.mint == mint) {
+                    Some(holding) => holding.raw = holding.raw.saturating_add(raw),
+                    None => holdings.push(TokenHolding {
+                        mint: mint.to_owned(),
+                        raw,
+                        decimals: decimals as u8,
+                        program: program.to_string(),
+                    }),
                 }
             }
         }
-        Ok(total)
+        holdings.retain(|h| h.raw > 0);
+        Ok(holdings)
     }
 
     pub async fn confirm(&self, signature: &str) -> Result<Confirmation> {

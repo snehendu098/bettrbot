@@ -1,23 +1,31 @@
 "use client";
 
-import { Check, Copy } from "lucide-react";
+import { ArrowUpRight, Check, Copy, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { QRCodeSVG } from "qrcode.react";
 import { useState } from "react";
 
-import { Button } from "@/components/ui/button";
 import { TokenLogo } from "@/components/asset-avatar";
+import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Segmented } from "@/components/ui/segmented";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { PHOENIX, TOKENS, usd, VENUES } from "@/lib/mock";
+import { useHoldings, usePerpAccounts, usePublicConfig } from "@/hooks/use-data";
+import { usePerpsSetup } from "@/hooks/use-perps-setup";
+import { useSendToken } from "@/hooks/use-send-token";
+import type { Holding } from "@/lib/api";
+import { txUrl } from "@/lib/config";
+import { usd } from "@/lib/format";
+import { VENUES } from "@/lib/venues";
 
 type Target = "wallet" | "phoenix";
 type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void; wallet?: string };
 
+const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const BASE58_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const usdcBalance = TOKENS.find((t) => t.symbol === "USDC")?.balance ?? 0;
 const primary = "h-11 w-full rounded-xl text-sm";
+
+// ---------- shared pieces ----------
 
 function TargetTabs({ value, onChange }: { value: Target; onChange: (t: Target) => void }) {
   return (
@@ -59,43 +67,17 @@ function Panel({ id, children }: { id: string; children: React.ReactNode }) {
   );
 }
 
-function TokenOption({ symbol, balance }: { symbol: string; balance?: boolean }) {
-  const t = TOKENS.find((x) => x.symbol === symbol);
-  if (!t) return null;
-  return (
-    <span className="flex w-full items-center gap-2.5">
-      <TokenLogo symbol={t.symbol} className="size-6" />
-      <span className="font-medium">{t.name}</span>
-      <span className="text-muted-foreground">{t.symbol}</span>
-      {balance && <span className="ml-auto pl-4 text-xs tabular-nums text-muted-foreground">{t.balance.toLocaleString()}</span>}
-    </span>
-  );
-}
-
-function AmountField({
-  value,
-  onChange,
-  max,
-  symbol,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  max: number;
-  symbol: string;
-}) {
-  const n = Number(value);
-  const over = value !== "" && n > max;
+function AmountField({ value, onChange, max, symbol }: { value: string; onChange: (v: string) => void; max: number; symbol: string }) {
+  const over = value !== "" && Number(value) > max;
   return (
     <label className="block">
       <span className="flex justify-between text-xs text-muted-foreground">
         Amount
         <span className="tabular-nums">
-          Available {max.toLocaleString()} {symbol}
+          Available {max.toLocaleString(undefined, { maximumFractionDigits: 6 })} {symbol}
         </span>
       </span>
-      <span
-        className={`mt-1.5 flex items-center gap-2 rounded-xl border px-3 transition-colors focus-within:border-neutral-400 ${over ? "border-destructive" : ""}`}
-      >
+      <span className={`mt-1.5 flex items-center gap-2 rounded-xl border px-3 transition-colors focus-within:border-ring ${over ? "border-destructive" : ""}`}>
         <input
           inputMode="decimal"
           placeholder="0.00"
@@ -108,7 +90,7 @@ function AmountField({
         <button
           type="button"
           onClick={() => onChange(String(max))}
-          className="cursor-pointer rounded-md bg-muted px-2 py-1 text-xs font-medium hover:bg-neutral-200"
+          className="cursor-pointer rounded-md bg-muted px-2 py-1 text-xs font-medium hover:bg-foreground/10"
         >
           Max
         </button>
@@ -120,17 +102,39 @@ function AmountField({
 
 const validAmount = (v: string, max: number) => Number(v) > 0 && Number(v) <= max;
 
-// ponytail: mock submit (fake 1s delay); wire to backend-built txs signed by the Privy wallet.
-function useMockSubmit() {
-  const [state, setState] = useState<"idle" | "pending" | "done">("idle");
-  const submit = () => {
-    setState("pending");
-    setTimeout(() => setState("done"), 1000);
-  };
-  return { state, submit, reset: () => setState("idle") };
+function Balance({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between rounded-xl bg-muted px-3 py-2.5 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-medium tabular-nums">{value}</span>
+    </div>
+  );
 }
 
-function Done({ message, onClose }: { message: string; onClose: () => void }) {
+const DryRun = () => (
+  <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+    <TriangleAlert className="size-3.5" /> Dry run is on — no funds move
+  </p>
+);
+
+/** One money action: pending → done (with signature) or error (message from wallet/server). */
+function useTx() {
+  const [state, setState] = useState<{ status: "idle" | "pending" | "done"; signature?: string; message?: string; error?: string }>({
+    status: "idle",
+  });
+  const run = async (fn: () => Promise<{ signature?: string; message: string }>) => {
+    setState({ status: "pending" });
+    try {
+      const { signature, message } = await fn();
+      setState({ status: "done", signature, message });
+    } catch (e) {
+      setState({ status: "idle", error: e instanceof Error ? e.message : "Transaction failed" });
+    }
+  };
+  return { ...state, run, reset: () => setState({ status: "idle" }) };
+}
+
+function Done({ message, signature, onClose }: { message: string; signature?: string; onClose: () => void }) {
   return (
     <div className="flex flex-col items-center py-4 text-center">
       <motion.span
@@ -142,13 +146,30 @@ function Done({ message, onClose }: { message: string; onClose: () => void }) {
         <Check className="size-7" />
       </motion.span>
       <p className="mt-4 font-medium">{message}</p>
-      <p className="text-sm text-muted-foreground">It will show up in History shortly.</p>
+      {signature && (
+        <a
+          href={txUrl(signature)}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-1 inline-flex items-center gap-0.5 font-mono text-xs text-muted-foreground hover:text-foreground"
+        >
+          {signature.slice(0, 8)}…{signature.slice(-8)}
+          <ArrowUpRight className="size-3" />
+        </a>
+      )}
       <Button variant="outline" className={`${primary} mt-6`} onClick={onClose}>
         Done
       </Button>
     </div>
   );
 }
+
+const TxError = ({ error }: { error?: string }) =>
+  error ? (
+    <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
+      {error}
+    </p>
+  ) : null;
 
 function CopyAddress({ address }: { address: string }) {
   const [copied, setCopied] = useState(false);
@@ -176,25 +197,60 @@ function CopyAddress({ address }: { address: string }) {
   );
 }
 
+function TokenOption({ token, balance }: { token: Holding; balance?: boolean }) {
+  return (
+    <span className="flex w-full items-center gap-2.5">
+      <TokenLogo symbol={token.symbol} image={token.image} className="size-6" />
+      <span className="font-medium">{token.name}</span>
+      <span className="text-muted-foreground">{token.symbol}</span>
+      {balance && (
+        <span className="ml-auto pl-4 text-xs tabular-nums text-muted-foreground">
+          {token.balance.toLocaleString(undefined, { maximumFractionDigits: 6 })}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function usePhoenix() {
+  const perps = usePerpAccounts();
+  const account = perps.data?.find((a) => a.venue === "phoenix");
+  return { loading: perps.loading, account, active: account?.status === "active" };
+}
+
+// ---------- Deposit ----------
+
 export function DepositDialog({ open, onOpenChange, wallet }: DialogProps) {
   const [target, setTarget] = useState<Target>("wallet");
   const [amount, setAmount] = useState("");
-  const tx = useMockSubmit();
+  const tx = useTx();
+  const { dryRun } = usePublicConfig();
+  const holdings = useHoldings();
+  const phoenix = usePhoenix();
+  const { setup, deposit } = usePerpsSetup();
+  const usdc = holdings.data?.tokens.find((t) => t.mint === USDC_MINT)?.balance ?? 0;
+
   const close = () => {
     onOpenChange(false);
     tx.reset();
     setAmount("");
   };
 
+  const submit = () =>
+    tx.run(async () => {
+      if (!wallet) throw new Error("Wallet not ready");
+      // First deposit also registers the Phoenix account; setup is resumable if a step fails.
+      if (!phoenix.active) {
+        await setup(wallet, "phoenix", amount);
+        return { message: `Phoenix account ready, ${amount} USDC deposited` };
+      }
+      return { signature: await deposit(wallet, "phoenix", amount), message: `Deposited ${amount} USDC to Phoenix` };
+    });
+
   return (
-    <Modal
-      open={open}
-      onOpenChange={(o) => (o ? onOpenChange(true) : close())}
-      title="Deposit"
-      description="Fund your bettr wallet, or move USDC into Phoenix."
-    >
-      {tx.state === "done" ? (
-        <Done message={`Deposited ${amount} USDC to Phoenix`} onClose={close} />
+    <Modal open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())} title="Deposit" description="Fund your bettr wallet, or move USDC into Phoenix.">
+      {tx.status === "done" ? (
+        <Done message={tx.message!} signature={tx.signature} onClose={close} />
       ) : (
         <>
           <TargetTabs value={target} onChange={setTarget} />
@@ -202,32 +258,35 @@ export function DepositDialog({ open, onOpenChange, wallet }: DialogProps) {
             {target === "wallet" ? (
               wallet ? (
                 <div className="flex flex-col items-center gap-4">
-                  <div className="rounded-2xl border p-4">
+                  <div className="rounded-2xl border bg-white p-4">
                     <QRCodeSVG value={wallet} size={176} level="M" fgColor="#292521" />
                   </div>
                   <p className="w-full break-all rounded-xl bg-muted px-3 py-2.5 text-center font-mono text-xs">{wallet}</p>
                   <CopyAddress address={wallet} />
-                  <p className="text-center text-xs text-muted-foreground">
-                    Send SOL or SPL tokens on Solana only. Other networks will be lost.
-                  </p>
+                  <p className="text-center text-xs text-muted-foreground">Send SOL or SPL tokens on Solana only. Other networks will be lost.</p>
                 </div>
               ) : (
                 <p className="py-10 text-center text-sm text-muted-foreground">Creating your wallet…</p>
               )
             ) : (
               <div className="flex flex-col gap-4">
-                <div className="flex items-center justify-between rounded-xl bg-muted px-3 py-2.5 text-sm">
-                  <span className="text-muted-foreground">Phoenix balance</span>
-                  <span className="font-medium tabular-nums">{usd(PHOENIX.collateralUsd)}</span>
-                </div>
-                <AmountField value={amount} onChange={setAmount} max={usdcBalance} symbol="USDC" />
+                <Balance
+                  label="Phoenix balance"
+                  value={phoenix.loading ? "…" : phoenix.active ? usd(phoenix.account!.equity_usd ?? 0) : "Not set up"}
+                />
+                {!phoenix.loading && !phoenix.active && (
+                  <p className="text-xs text-muted-foreground">Your first deposit also sets up your Phoenix account. You’ll sign twice.</p>
+                )}
+                <AmountField value={amount} onChange={setAmount} max={usdc} symbol="USDC" />
+                <TxError error={tx.error} />
                 <Button
                   className={primary}
-                  disabled={!validAmount(amount, usdcBalance) || tx.state === "pending"}
-                  onClick={tx.submit}
+                  disabled={dryRun !== false || !wallet || !validAmount(amount, usdc) || tx.status === "pending"}
+                  onClick={submit}
                 >
-                  {tx.state === "pending" ? "Depositing…" : "Deposit to Phoenix"}
+                  {tx.status === "pending" ? "Confirm in your wallet…" : phoenix.active ? "Deposit to Phoenix" : "Set up & deposit"}
                 </Button>
+                {dryRun && <DryRun />}
               </div>
             )}
           </Panel>
@@ -237,18 +296,31 @@ export function DepositDialog({ open, onOpenChange, wallet }: DialogProps) {
   );
 }
 
-export function WithdrawDialog({ open, onOpenChange }: DialogProps) {
+// ---------- Withdraw ----------
+
+export function WithdrawDialog({ open, onOpenChange, wallet }: DialogProps) {
   const [target, setTarget] = useState<Target>("wallet");
-  const [symbol, setSymbol] = useState("SOL");
+  const [mint, setMint] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
-  const tx = useMockSubmit();
+  const tx = useTx();
+  const { dryRun } = usePublicConfig();
+  const holdings = useHoldings();
+  const phoenix = usePhoenix();
+  const { withdraw } = usePerpsSetup();
+  const sendToken = useSendToken();
 
-  const token = TOKENS.find((t) => t.symbol === symbol)!;
-  const max = target === "wallet" ? token.balance : PHOENIX.collateralUsd;
+  const tokens = holdings.data?.tokens ?? [];
+  const token = tokens.find((t) => t.mint === mint) ?? tokens[0];
+  const phoenixFree = phoenix.account?.available_usd ?? 0;
+  const max = target === "wallet" ? (token?.balance ?? 0) : phoenixFree;
   const badAddress = to !== "" && !BASE58_ADDRESS.test(to.trim());
-  const canSubmit =
-    validAmount(amount, max) && (target === "phoenix" || BASE58_ADDRESS.test(to.trim())) && tx.state !== "pending";
+  const ready =
+    dryRun === false &&
+    !!wallet &&
+    validAmount(amount, max) &&
+    tx.status !== "pending" &&
+    (target === "phoenix" ? phoenix.active : !!token && BASE58_ADDRESS.test(to.trim()));
 
   const close = () => {
     onOpenChange(false);
@@ -257,18 +329,20 @@ export function WithdrawDialog({ open, onOpenChange }: DialogProps) {
     setTo("");
   };
 
+  const submit = () =>
+    tx.run(async () => {
+      if (!wallet) throw new Error("Wallet not ready");
+      if (target === "phoenix") {
+        return { signature: await withdraw(wallet, "phoenix", amount), message: `Withdrew ${amount} USDC from Phoenix` };
+      }
+      const signature = await sendToken({ from: wallet, to: to.trim(), token: token!, amount });
+      return { signature, message: `Sent ${amount} ${token!.symbol}` };
+    });
+
   return (
-    <Modal
-      open={open}
-      onOpenChange={(o) => (o ? onOpenChange(true) : close())}
-      title="Withdraw"
-      description="Send funds out of bettr, or pull USDC back from Phoenix."
-    >
-      {tx.state === "done" ? (
-        <Done
-          message={target === "wallet" ? `Sent ${amount} ${symbol}` : `Withdrew ${amount} USDC from Phoenix`}
-          onClose={close}
-        />
+    <Modal open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())} title="Withdraw" description="Send funds out of bettr, or pull USDC back from Phoenix.">
+      {tx.status === "done" ? (
+        <Done message={tx.message!} signature={tx.signature} onClose={close} />
       ) : (
         <>
           <TargetTabs
@@ -281,55 +355,74 @@ export function WithdrawDialog({ open, onOpenChange }: DialogProps) {
           <Panel id={target}>
             <div className="flex flex-col gap-4">
               {target === "wallet" ? (
-                <>
-                  <div>
-                    <span className="text-xs text-muted-foreground">Token</span>
-                    <Select
-                      value={symbol}
-                      onValueChange={(v) => {
-                        if (!v) return;
-                        setSymbol(v);
-                        setAmount("");
-                      }}
-                    >
-                      <SelectTrigger className="mt-1.5 w-full cursor-pointer rounded-xl px-3 data-[size=default]:h-11">
-                        <SelectValue>{(v: string) => <TokenOption symbol={v} />}</SelectValue>
-                      </SelectTrigger>
-                      <SelectContent className="rounded-xl p-1">
-                        {TOKENS.map((t) => (
-                          <SelectItem key={t.symbol} value={t.symbol} className="cursor-pointer rounded-lg py-2">
-                            <TokenOption symbol={t.symbol} balance />
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <AmountField value={amount} onChange={setAmount} max={max} symbol={symbol} />
-                  <label className="block">
-                    <span className="text-xs text-muted-foreground">Destination address</span>
-                    <input
-                      value={to}
-                      onChange={(e) => setTo(e.target.value)}
-                      placeholder="Solana address"
-                      spellCheck={false}
-                      aria-invalid={badAddress}
-                      className={`mt-1.5 h-11 w-full rounded-xl border bg-transparent px-3 font-mono text-xs outline-none focus:border-neutral-400 ${badAddress ? "border-destructive" : ""}`}
-                    />
-                    {badAddress && <span className="mt-1 block text-xs text-destructive">Not a valid Solana address</span>}
-                  </label>
-                </>
+                holdings.loading ? (
+                  <p className="py-6 text-center text-sm text-muted-foreground">Loading balances…</p>
+                ) : !tokens.length ? (
+                  <p className="py-6 text-center text-sm text-muted-foreground">Nothing to send yet.</p>
+                ) : (
+                  <>
+                    <div>
+                      <span className="text-xs text-muted-foreground">Token</span>
+                      <Select
+                        value={token?.mint ?? null}
+                        onValueChange={(v) => {
+                          if (!v) return;
+                          setMint(v);
+                          setAmount("");
+                        }}
+                      >
+                        <SelectTrigger className="mt-1.5 w-full cursor-pointer rounded-xl px-3 data-[size=default]:h-11">
+                          <SelectValue>
+                            {(v: string) => {
+                              const t = tokens.find((x) => x.mint === v);
+                              return t ? <TokenOption token={t} /> : null;
+                            }}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent className="rounded-xl p-1">
+                          {tokens.map((t) => (
+                            <SelectItem key={t.mint} value={t.mint} className="cursor-pointer rounded-lg py-2">
+                              <TokenOption token={t} balance />
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <AmountField value={amount} onChange={setAmount} max={max} symbol={token?.symbol ?? ""} />
+                    <label className="block">
+                      <span className="text-xs text-muted-foreground">Destination address</span>
+                      <input
+                        value={to}
+                        onChange={(e) => setTo(e.target.value)}
+                        placeholder="Solana address"
+                        spellCheck={false}
+                        aria-invalid={badAddress}
+                        className={`mt-1.5 h-11 w-full rounded-xl border bg-transparent px-3 font-mono text-xs outline-none focus:border-ring ${badAddress ? "border-destructive" : ""}`}
+                      />
+                      {badAddress && <span className="mt-1 block text-xs text-destructive">Not a valid Solana address</span>}
+                    </label>
+                  </>
+                )
+              ) : phoenix.loading ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">Loading Phoenix account…</p>
+              ) : !phoenix.active ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">No Phoenix account yet. Deposit first.</p>
               ) : (
                 <>
-                  <div className="flex items-center justify-between rounded-xl bg-muted px-3 py-2.5 text-sm">
-                    <span className="text-muted-foreground">Phoenix balance</span>
-                    <span className="font-medium tabular-nums">{usd(PHOENIX.collateralUsd)}</span>
-                  </div>
-                  <AmountField value={amount} onChange={setAmount} max={max} symbol="USDC" />
+                  <Balance label="Withdrawable (free margin)" value={usd(phoenixFree)} />
+                  <AmountField value={amount} onChange={setAmount} max={phoenixFree} symbol="USDC" />
+                  <p className="text-xs text-muted-foreground">Phoenix charges 0.50 USDC. Only free margin can be withdrawn.</p>
                 </>
               )}
-              <Button className={primary} disabled={!canSubmit} onClick={tx.submit}>
-                {tx.state === "pending" ? "Withdrawing…" : target === "wallet" ? `Withdraw ${symbol}` : "Withdraw to wallet"}
+              <TxError error={tx.error} />
+              <Button className={primary} disabled={!ready} onClick={submit}>
+                {tx.status === "pending"
+                  ? "Confirm in your wallet…"
+                  : target === "wallet"
+                    ? `Send ${token?.symbol ?? ""}`
+                    : "Withdraw to wallet"}
               </Button>
+              {dryRun && <DryRun />}
             </div>
           </Panel>
         </>

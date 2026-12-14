@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::bus::{POSTS_STREAM, PostEvent};
+use crate::bus::{POSTS_STREAM, PostEvent, ui};
 use crate::clients::x::Tweet;
 use crate::error::AppResult;
 use crate::repo::posts::{self, NewPost, Post, PostStatus};
@@ -21,6 +21,20 @@ pub struct PostView {
     pub status: PostStatus,
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// The order this post produced, if it got that far.
+    pub order: Option<PostOrder>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+pub struct PostOrder {
+    #[serde(skip)]
+    post_id: Uuid,
+    pub kind: String,
+    pub status: String,
+    pub signature: Option<String>,
+    pub venue: Option<String>,
+    /// bettr fee, only once the order is confirmed.
+    pub fee_sol: Option<f64>,
 }
 
 impl From<Post> for PostView {
@@ -33,6 +47,7 @@ impl From<Post> for PostView {
             status: post.status,
             error: post.error,
             created_at: post.created_at,
+            order: None,
         }
     }
 }
@@ -45,7 +60,35 @@ pub async fn list(
 ) -> AppResult<Vec<PostView>> {
     let rows =
         posts::list_for_user(&state.db, user.id, limit.clamp(1, MAX_PAGE_SIZE), before).await?;
-    Ok(rows.into_iter().map(PostView::from).collect())
+    let post_ids: Vec<Uuid> = rows.iter().map(|p| p.id).collect();
+    let mut orders = orders_for(state, &post_ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|post| {
+            let order = orders.iter().position(|o| o.post_id == post.id).map(|i| orders.swap_remove(i));
+            PostView { order, ..PostView::from(post) }
+        })
+        .collect())
+}
+
+async fn orders_for(state: &AppState, post_ids: &[Uuid]) -> sqlx::Result<Vec<PostOrder>> {
+    sqlx::query_as(
+        "SELECT post_id, kind, status, signature, venue,
+                CASE WHEN status = 'confirmed' THEN (fee_lamports / 1e9)::float8 END AS fee_sol
+         FROM (
+             SELECT post_id, 'swap' AS kind, status::text, signature, lower(provider) AS venue, fee_lamports
+             FROM trades WHERE post_id = ANY($1)
+             UNION ALL
+             SELECT post_id, 'perp', status::text, venue_ref, venue::text, fee_lamports
+             FROM perp_orders WHERE post_id = ANY($1)
+             UNION ALL
+             SELECT post_id, 'prediction', status::text, signature, 'jupiter_predict', fee_lamports
+             FROM predict_orders WHERE post_id = ANY($1)
+         ) orders",
+    )
+    .bind(post_ids)
+    .fetch_all(&state.db)
+    .await
 }
 
 /// Stores a mention of the bot from a registered user and puts it on the bus.
@@ -81,6 +124,7 @@ pub async fn record_mention(state: &AppState, tweet: Tweet) -> AppResult<()> {
     };
 
     tracing::info!(%post_id, tweet_id = %tweet.id, "post received");
+    ui::notify(&state.redis, user_id, &[ui::UiKind::Posts]).await;
     if let Err(error) = state
         .bus
         .publish(POSTS_STREAM, &PostEvent { post_id })

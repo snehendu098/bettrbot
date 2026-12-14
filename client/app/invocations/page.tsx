@@ -1,85 +1,92 @@
+"use client";
+
 import * as motion from "motion/react-client";
 import { cn } from "cn";
 
 import { AssetAvatar } from "@/components/asset-avatar";
 import { PostLink, TxLink } from "@/components/ext-links";
+import { PageHeader } from "@/components/page-header";
+import { Cmd, Empty, ErrorState, SkeletonRows } from "@/components/ui/states";
+import { Name, Table, td } from "@/components/ui/table";
+import { useHoldings, usePosts } from "@/hooks/use-data";
+import { type PostStatus, SOL_MINT } from "@/lib/api";
+import { BOT_USERNAME } from "@/lib/config";
+import { shortDate, usd } from "@/lib/format";
 import { rowIn } from "@/lib/motion";
-import { INVOCATIONS, shortDate, SOL_PRICE, usd, VENUES } from "@/lib/mock";
+import { venueOf } from "@/lib/venues";
 
-const STATUS = {
+const STATUS: Record<PostStatus, string> = {
+  received: "bg-muted text-muted-foreground",
+  processing: "bg-muted text-muted-foreground",
   executed: "bg-gain/10 text-gain",
   rejected: "bg-destructive/10 text-destructive",
   failed: "bg-destructive/10 text-destructive",
-  processing: "bg-neutral-100 text-neutral-600",
 };
 
 export default function Invocations() {
-  const totalSol = INVOCATIONS.reduce((s, i) => s + i.feeSol, 0);
+  const { data, error, loading, retry } = usePosts();
+  const solPrice = useHoldings().data?.tokens.find((t) => t.mint === SOL_MINT)?.price_usd;
+  const totalSol = data?.reduce((s, p) => s + (p.order?.fee_sol ?? 0), 0) ?? 0;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">Invocations</h1>
-          <p className="text-sm text-muted-foreground">Posts on X that tagged the bot, and what it did with them.</p>
-        </div>
-        <p className="text-sm text-muted-foreground tabular-nums">
-          Total fees <span className="font-medium text-foreground">{totalSol.toFixed(6)} SOL</span> (
-          {usd(totalSol * SOL_PRICE)})
-        </p>
-      </div>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="text-muted-foreground">
-            <tr className="[&>th]:bg-neutral-100 [&>th]:px-4 [&>th]:py-3 [&>th]:font-normal">
-              <th className="rounded-l-xl text-left">Post</th>
-              <th className="text-left">Status</th>
-              <th className="text-right">Cost</th>
-              <th className="text-left">Links</th>
-              <th className="rounded-r-xl text-right">Date</th>
-            </tr>
-          </thead>
-          <tbody className="tabular-nums">
-            {INVOCATIONS.map((i, idx) => (
-              <motion.tr key={i.id} {...rowIn(idx)} className="[&>td]:px-4 [&>td]:py-3">
+      <PageHeader title="Invocations" subtitle="Posts on X that tagged the bot, and what it did with them.">
+        {totalSol > 0 && (
+          <p className="text-sm text-muted-foreground tabular-nums">
+            Total fees <span className="font-medium text-foreground">{totalSol.toFixed(6)} SOL</span>
+            {solPrice !== undefined && ` (${usd(totalSol * solPrice)})`}
+          </p>
+        )}
+      </PageHeader>
+      {loading ? (
+        <SkeletonRows rows={6} />
+      ) : error ? (
+        <ErrorState what="invocations" onRetry={retry} />
+      ) : !data?.length ? (
+        <Empty title="No posts yet" hint={<>Post on X tagging <Cmd>@{BOT_USERNAME}</Cmd>; it shows up here within a second.</>} />
+      ) : (
+        <Table head={["Post", "Status", "Cost", "Links", "Date"]}>
+          {data.map((p, i) => {
+            const venue = venueOf(p.order?.venue);
+            const fee = p.order?.fee_sol;
+            return (
+              <motion.tr key={p.id} {...rowIn(i)} className={td}>
                 <td className="max-w-md">
                   <div className="flex items-center gap-3">
-                    <AssetAvatar tokens={i.tokens} venue={i.venue} />
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{i.text}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {i.reason ?? (i.venue ? `Routed via ${VENUES[i.venue].name}` : "—")}
-                      </p>
-                    </div>
+                    <AssetAvatar tokens={[]} venue={p.order?.venue} />
+                    <Name
+                      title={p.text}
+                      detail={p.error ?? (venue ? `${p.order!.kind} via ${venue.name}` : p.order ? p.order.kind : "—")}
+                    />
                   </div>
                 </td>
                 <td>
-                  <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium capitalize", STATUS[i.status])}>
-                    {i.status}
+                  <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium capitalize", STATUS[p.status])}>
+                    {p.status}
                   </span>
                 </td>
-                <td className="text-right">
-                  {i.feeSol ? (
+                <td>
+                  {fee ? (
                     <>
-                      <p>{i.feeSol.toFixed(6)} SOL</p>
-                      <p className="text-xs text-muted-foreground">{usd(i.feeSol * SOL_PRICE)}</p>
+                      <p>{fee.toFixed(6)} SOL</p>
+                      {solPrice !== undefined && <p className="text-xs text-muted-foreground">{usd(fee * solPrice)}</p>}
                     </>
                   ) : (
-                    <span className="text-muted-foreground">Free</span>
+                    <span className="text-muted-foreground">—</span>
                   )}
                 </td>
                 <td>
-                  <div className="flex gap-1.5">
-                    <PostLink id={i.tweetId} />
-                    {i.signature && <TxLink signature={i.signature} />}
-                  </div>
+                  <span className="inline-flex gap-1.5">
+                    <PostLink id={p.tweet_id} />
+                    {p.order?.signature && <TxLink signature={p.order.signature} />}
+                  </span>
                 </td>
-                <td className="text-right text-muted-foreground">{shortDate(i.date)}</td>
+                <td className="text-muted-foreground">{shortDate(p.tweeted_at ?? p.created_at)}</td>
               </motion.tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            );
+          })}
+        </Table>
+      )}
     </div>
   );
 }

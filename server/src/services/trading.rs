@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::bus::{POSTS_STREAM, PostEvent};
+use crate::bus::{POSTS_STREAM, PostEvent, ui};
 use crate::repo::posts::{self, ClaimedPost, PostStatus};
 use crate::services::intent::{self, Intent, PerpIntent, PredictIntent, SpotIntent};
 use crate::services::perps::{self, PerpError, PerpRequest};
@@ -25,9 +25,11 @@ pub async fn handle_post(state: &AppState, event: PostEvent) -> Result<()> {
 
     let (status, error, reply) = run(state, &post).await;
     posts::finish(&state.db, post.id, status, error.as_deref()).await?;
+    ui::notify(&state.redis, post.user_id, &ui::AFTER_TRADE).await;
     tracing::info!(post_id = %post.id, ?status, error, "post handled");
-    if let Err(error) = send_reply(state, &post.tweet_id, &reply).await {
-        tracing::warn!(post_id = %post.id, "reply failed: {error:#}");
+    match send_reply(state, &post.tweet_id, &reply).await {
+        Ok(reply_id) => posts::set_reply_tweet_id(&state.db, post.id, &reply_id).await?,
+        Err(error) => tracing::warn!(post_id = %post.id, "reply failed: {error:#}"),
     }
     Ok(())
 }
@@ -52,6 +54,7 @@ async fn run_spot(state: &AppState, post: &ClaimedPost, intent: SpotIntent) -> O
         user_id: post.user_id,
         post_id: Some(post.id),
         intent,
+        dry_run: false,
     };
     match spot::execute(state, &request).await {
         Ok(receipt) => (PostStatus::Executed, None, replies::receipt(&receipt)),
@@ -70,6 +73,7 @@ async fn run_perp(state: &AppState, post: &ClaimedPost, intent: PerpIntent) -> O
         user_id: post.user_id,
         post_id: Some(post.id),
         intent,
+        dry_run: false,
     };
     match perps::execute(state, &request).await {
         Ok(receipt) => (PostStatus::Executed, None, replies::perp_receipt(&receipt)),
@@ -90,6 +94,7 @@ async fn run_predict(state: &AppState, post: &ClaimedPost, intent: PredictIntent
         user_id: post.user_id,
         post_id: Some(post.id),
         intent,
+        dry_run: false,
     };
     match predict::execute(state, &request).await {
         Ok(receipt) => (PostStatus::Executed, None, replies::predict_receipt(&receipt)),
@@ -103,10 +108,9 @@ async fn run_predict(state: &AppState, post: &ClaimedPost, intent: PredictIntent
     }
 }
 
-async fn send_reply(state: &AppState, tweet_id: &str, text: &str) -> Result<()> {
+async fn send_reply(state: &AppState, tweet_id: &str, text: &str) -> Result<String> {
     let token = bot::access_token(&state.db, &state.x).await?;
-    state.x.reply(&token, tweet_id, text).await?;
-    Ok(())
+    state.x.reply(&token, tweet_id, text).await
 }
 
 pub async fn republish_stale(state: &AppState) -> Result<usize> {

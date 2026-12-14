@@ -125,3 +125,24 @@ pub async fn stale_received(
     .fetch_all(db)
     .await
 }
+
+pub async fn set_reply_tweet_id(db: impl PgExecutor<'_>, post_id: Uuid, reply_tweet_id: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE posts SET reply_tweet_id = $2 WHERE id = $1")
+        .bind(post_id)
+        .bind(reply_tweet_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// (reply tweet id, command text) for receipts of trades that went through, or dry runs of
+/// them, so others can copy them.
+pub async fn copyable(db: impl PgExecutor<'_>, reply_tweet_ids: &[String]) -> sqlx::Result<Vec<(String, String)>> {
+    sqlx::query_as(
+        "SELECT reply_tweet_id, text FROM posts
+         WHERE reply_tweet_id = ANY($1) AND (status = 'executed' OR error LIKE 'dry run:%')",
+    )
+    .bind(reply_tweet_ids)
+    .fetch_all(db)
+    .await
+}

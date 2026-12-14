@@ -1,17 +1,23 @@
-export type Market = {
-  code: string;
-  title: string;
-  event_title: string;
-  yes_price: number;
-  no_price: number;
-  closes_at: string;
+export type Market = { code: string; title: string; event_title: string; yes_price: number; no_price: number; closes_at: string };
+export type Token = { symbol: string; name: string | null; mint: string; image: string | null; liquidity_usd: number };
+export type PerpMarket = { symbol: string; max_leverage: number | null; price: number | null };
+export type Preview = {
+  status: "ok" | "blocked" | "invalid" | "not_set_up";
+  product: "spot" | "perp" | "prediction" | null;
+  reply: string;
 };
+export type CopyItem = { reply_tweet_id: string; command: string; product: string };
 
-export type SearchResponse =
-  | { ok: true; markets: Market[] }
-  | { ok: false; error: "disconnected" | "unauthorized" | "network" };
+export type ApiError = "disconnected" | "unauthorized" | "network" | "aborted";
+export type ApiResponse<T> = { ok: true; data: T } | { ok: false; error: ApiError };
 
 export type Status = { connected: boolean; needsReconnect: boolean };
+export type XTheme = "light" | "dim" | "dark";
 
 /** Messages from our own content script / popup to the background worker. */
-export type Msg = { type: "search"; q: string } | { type: "status" } | { type: "disconnect" } | { type: "connect" };
+export type Msg =
+  | { type: "api"; path: string; method?: "GET" | "POST"; body?: unknown; key?: string }
+  | { type: "status" }
+  | { type: "disconnect" }
+  | { type: "connect" }
+  | { type: "open"; url: string };

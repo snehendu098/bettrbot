@@ -8,6 +8,7 @@ async fn main() -> Result<()> {
     telemetry::init();
     let state = AppState::connect(Config::load()?).await?;
     state.migrate().await?;
+    tokio::spawn(bettr::bus::ui::listen(state.config.redis_url.clone(), state.ui_events.clone()));
 
     let addr = format!("127.0.0.1:{}", state.config.port);
     let listener = tokio::net::TcpListener::bind(&addr).await?;

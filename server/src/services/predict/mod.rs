@@ -12,6 +12,7 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::FromPrimitive;
 use uuid::Uuid;
 
+use crate::bus::ui;
 use crate::repo::predict::{self as repo, CachedMarket, NewPredictOrder, PredictOrderAction, PredictOutcome};
 use crate::repo::trades::{self, TradeStatus};
 use crate::repo::wallets::{self, Wallet};
@@ -22,6 +23,10 @@ use crate::services::spot::{self, SpotError};
 use crate::state::AppState;
 
 const MIN_BUY_USD: i64 = 5;
+/// Jupiter makes the wallet pay fees and account rent in SOL (sponsorship can't apply: Jupiter
+/// sends the tx). Mirrors the jup-predict guard so previews say it before any order is built.
+const MIN_SOL_BUY: (u64, &str) = (10_000_000, "0.01");
+const MIN_SOL_CLOSE: (u64, &str) = (3_000_000, "0.003");
 
 #[derive(Debug, thiserror::Error)]
 pub enum PredictError {
@@ -33,6 +38,8 @@ pub enum PredictError {
     BelowMinimum,
     #[error("you hold no shares in {0}")]
     NoPosition(String),
+    #[error("bets need ~{0} SOL in your wallet for network fees and deposits (mostly refunded). Add some SOL and try again")]
+    NeedsSol(&'static str),
     #[error("not available in this region")]
     GeoBlocked,
     #[error("{0}")]
@@ -61,6 +68,8 @@ pub struct PredictRequest {
     pub user_id: Uuid,
     pub post_id: Option<Uuid>,
     pub intent: PredictIntent,
+    /// Run every check, then stop before signing (previews). `DRY_RUN` forces it too.
+    pub dry_run: bool,
 }
 
 pub struct Receipt {
@@ -83,6 +92,8 @@ pub async fn execute(state: &AppState, request: &PredictRequest) -> Result<Recei
     let code = &request.intent.code;
     let market = open_market(state, code).await?;
     let owner = Pubkey::from_base58(&wallet.address)?;
+    let is_buy = matches!(request.intent.action, PredictAction::Buy { .. });
+    check_sol(state.rpc.balance(&wallet.address).await?, is_buy)?;
     let sol_usd = state.coingecko.sol_price_usd().await?;
     let client_id = Uuid::new_v4().to_string();
 
@@ -105,7 +116,7 @@ pub async fn execute(state: &AppState, request: &PredictRequest) -> Result<Recei
         }
     };
 
-    if state.config.dry_run {
+    if request.dry_run || state.config.dry_run {
         let preview = crate::services::replies::predict_preview(&market, code, request.intent.action);
         return Err(SpotError::DryRun(preview).into());
     }
@@ -225,7 +236,11 @@ pub async fn claim_all(state: &AppState) -> anyhow::Result<usize> {
                 continue;
             };
             match sign_and_execute(state, &wallet, &prepared).await {
-                Ok(_) => claimed += 1,
+                Ok(_) => {
+                    claimed += 1;
+                    let kinds = [ui::UiKind::Positions, ui::UiKind::Holdings, ui::UiKind::Activity];
+                    ui::notify(&state.redis, user_id, &kinds).await;
+                }
                 Err(error) => tracing::warn!(%user_id, position = %position.pubkey, "claim failed: {error:#}"),
             }
         }
@@ -278,6 +293,14 @@ async fn fail(state: &AppState, order_id: Uuid, order_pubkey: Option<&str>, reas
         error: Some(reason),
     };
     Ok(repo::finish_order(&state.db, order_id, &outcome).await?)
+}
+
+fn check_sol(lamports: u64, is_buy: bool) -> Result<(), PredictError> {
+    let (min_lamports, shown) = if is_buy { MIN_SOL_BUY } else { MIN_SOL_CLOSE };
+    if lamports < min_lamports {
+        return Err(PredictError::NeedsSol(shown));
+    }
+    Ok(())
 }
 
 fn check_buy_usd(usd: Decimal) -> Result<Decimal, PredictError> {
@@ -345,6 +368,14 @@ mod tests {
         assert_eq!((requests[0].side, requests[0].outcome), (OrderSide::Sell, Some(Side::Yes)));
         assert_eq!(requests[0].size, Size::Base(Decimal::new(25, 1)));
         assert!(close_requests("POLY-3", &held, "c1").is_empty());
+    }
+
+    #[test]
+    fn bets_need_sol_for_fees_and_deposits() {
+        assert!(matches!(check_sol(9_999_999, true), Err(PredictError::NeedsSol(s)) if s == "0.01"));
+        assert!(check_sol(10_000_000, true).is_ok());
+        assert!(matches!(check_sol(2_999_999, false), Err(PredictError::NeedsSol(s)) if s == "0.003"));
+        assert!(check_sol(3_000_000, false).is_ok());
     }
 
     #[test]

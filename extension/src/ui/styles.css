@@ -1,0 +1,58 @@
+@import "tailwindcss";
+@source "../";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* X's palette per display mode (light / dim / lights out). Accent is X blue. */
+.bettr {
+  --background: #ffffff;
+  --foreground: #0f1419;
+  --muted: #f7f9f9;
+  --muted-foreground: #536471;
+  --border: #eff3f4;
+  --accent: #f7f9f9;
+  --primary: #1d9bf0;
+  --primary-foreground: #ffffff;
+  --success: #00ba7c;
+  --warning: #ffad1f;
+  --destructive: #f4212e;
+  --ring: #1d9bf0;
+  --shadow: rgb(101 119 134 / 0.2) 0 0 15px, rgb(101 119 134 / 0.15) 0 0 3px 1px;
+  font-family: TwitterChirp, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  color: var(--foreground);
+  -webkit-font-smoothing: antialiased;
+}
+.bettr.dark {
+  --background: #000000;
+  --foreground: #e7e9ea;
+  --muted: #16181c;
+  --muted-foreground: #71767b;
+  --border: #2f3336;
+  --accent: #16181c;
+  --shadow: rgb(255 255 255 / 0.2) 0 0 15px, rgb(255 255 255 / 0.15) 0 0 3px 1px;
+}
+.bettr.dark[data-x-theme="dim"] {
+  --background: #15202b;
+  --foreground: #f7f9f9;
+  --muted: #1e2732;
+  --muted-foreground: #8b98a5;
+  --border: #38444d;
+  --accent: #1e2732;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-destructive: var(--destructive);
+  --color-ring: var(--ring);
+  --shadow-x: var(--shadow);
+  --radius-card: 16px;
+}

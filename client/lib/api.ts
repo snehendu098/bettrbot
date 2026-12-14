@@ -25,6 +25,18 @@ export type TradingRulesInput = Pick<
 
 export type PostStatus = "received" | "processing" | "executed" | "rejected" | "failed";
 
+export type OrderKind = "swap" | "perp" | "prediction";
+export type OrderStatus = "pending" | "confirmed" | "failed";
+
+/** The order a post produced, if it got that far. */
+export type PostOrder = {
+  kind: OrderKind;
+  status: OrderStatus;
+  signature: string | null;
+  venue: string | null;
+  fee_sol: number | null;
+};
+
 export type Post = {
   id: string;
   tweet_id: string;
@@ -33,7 +45,55 @@ export type Post = {
   status: PostStatus;
   error: string | null;
   created_at: string;
+  order: PostOrder | null;
 };
+
+export type PublicConfig = { dry_run: boolean };
+
+export const SOL_MINT = "So11111111111111111111111111111111111111112";
+
+export type Holding = {
+  mint: string;
+  symbol: string;
+  name: string;
+  image: string | null;
+  /** Whole tokens (already divided by 10^decimals). */
+  balance: number;
+  decimals: number;
+  /** Token program owning the account; SOL uses the System program id. */
+  token_program: string;
+  price_usd: number;
+  change_24h: number | null;
+  value_usd: number;
+};
+
+export type Holdings = {
+  /** Tokens + whichever venue totals loaded. */
+  total_usd: number;
+  /** null when the venue couldn't be read right now (never a guess). */
+  perps_collateral_usd: number | null;
+  predictions_usd: number | null;
+  /** SOL first, then tokens by value. */
+  tokens: Holding[];
+};
+
+export type ActivityKind = OrderKind | "send" | "receive";
+
+export type ActivityItem = {
+  id: string;
+  kind: ActivityKind;
+  summary: string;
+  status: OrderStatus | null;
+  date: string;
+  signature: string | null;
+  tweet_id: string | null;
+  venue: string | null;
+  tokens: string[];
+  value_usd: number | null;
+};
+
+export type PortfolioRange = "1D" | "1W" | "1M" | "1Y";
+export type PortfolioPoint = { t: number; v: number };
 
 export type PerpVenue = "phoenix" | "pacifica";
 
@@ -113,7 +173,22 @@ export async function apiRequest<T>(getToken: GetToken, path: string, init?: Req
   return body as T;
 }
 
+export async function publicConfig(): Promise<PublicConfig> {
+  const res = await fetch(`${SERVER_URL}/config/public`);
+  if (!res.ok) throw new ApiError(res.status, "unknown", res.statusText);
+  return res.json();
+}
+
 export const api = {
+  holdings: (t: GetToken) => apiRequest<Holdings>(t, "/holdings"),
+  activity: (t: GetToken, params?: { limit?: number; before?: string }) => {
+    const query = new URLSearchParams();
+    if (params?.limit) query.set("limit", String(params.limit));
+    if (params?.before) query.set("before", params.before);
+    return apiRequest<ActivityItem[]>(t, `/activity?${query}`);
+  },
+  portfolio: (t: GetToken, range: PortfolioRange) =>
+    apiRequest<PortfolioPoint[]>(t, `/portfolio?range=${range}`),
   syncAccount: (t: GetToken) => apiRequest<Account>(t, "/account/sync", { method: "POST" }),
   getAccount: (t: GetToken) => apiRequest<Account>(t, "/account"),
   getTradingRules: (t: GetToken) => apiRequest<TradingRules>(t, "/account/trading-rules"),

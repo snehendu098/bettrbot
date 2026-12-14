@@ -6,10 +6,16 @@ import { api, type TradingRules, type TradingRulesInput } from "@/lib/api";
 export function useTradingRules(isEnabled: boolean) {
   const { getAccessToken } = usePrivy();
   const [rules, setRules] = useState<TradingRules | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(
+    () => api.getTradingRules(getAccessToken).then(setRules, (e) => setError(e instanceof Error ? e.message : "Request failed")),
+    [getAccessToken],
+  );
 
   useEffect(() => {
-    if (isEnabled) api.getTradingRules(getAccessToken).then(setRules).catch(() => {});
-  }, [isEnabled, getAccessToken]);
+    if (isEnabled) load();
+  }, [isEnabled, load]);
 
   /** Also creates/updates the user's Privy policy server-side; throws ApiError on invalid rules. */
   const save = useCallback(
@@ -21,5 +27,8 @@ export function useTradingRules(isEnabled: boolean) {
     [getAccessToken],
   );
 
-  return { rules: isEnabled ? rules : null, save };
+  return { rules: isEnabled ? rules : null, error: isEnabled ? error : null, retry: () => {
+      setError(null);
+      load();
+    }, save };
 }

@@ -4,6 +4,7 @@ import { Menu } from "@base-ui/react/menu";
 import { ChevronDown, Copy, ExternalLink, LogOut, User } from "lucide-react";
 
 import { Avatar } from "@/components/avatar";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 type Props = { username: string; avatar?: string | null; wallet?: string; onLogout: () => void };
 
@@ -33,6 +34,10 @@ export function AccountMenu({ username, avatar, wallet, onLogout }: Props) {
                 Copy wallet address
               </Menu.Item>
             )}
+            <div className="flex items-center justify-between px-3 py-1.5 text-sm font-medium text-muted-foreground">
+              Theme
+              <ThemeToggle />
+            </div>
             <Menu.Item className={item} onClick={onLogout}>
               <LogOut />
               Sign out

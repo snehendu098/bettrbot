@@ -14,6 +14,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
       {options.map((o) => (
         <button
           key={o.value}
+          type="button"
           role="tab"
           aria-selected={o.value === value}
           onClick={() => onChange(o.value)}
@@ -25,7 +26,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
           {o.value === value && (
             <motion.span
               layoutId={id}
-              className="absolute inset-0 rounded-full bg-card shadow-sm"
+              className="absolute inset-0 rounded-full bg-card shadow-sm dark:bg-neutral-700"
               transition={{ type: "spring", duration: 0.3, bounce: 0.15 }}
             />
           )}

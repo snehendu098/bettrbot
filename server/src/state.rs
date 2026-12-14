@@ -18,6 +18,8 @@ use crate::services::perps::venues::Venues;
 const DB_MAX_CONNECTIONS: u32 = 10;
 const DB_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 
+const UI_EVENT_BUFFER: usize = 1024;
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<Config>,
@@ -31,6 +33,10 @@ pub struct AppState {
     pub rpc: SolanaRpc,
     pub venues: Arc<Venues>,
     pub predict: Arc<desk_jup_predict::JupPredict>,
+    /// Per-user change hints for open `/events` streams (fed by `bus::ui::listen` in the API).
+    pub ui_events: tokio::sync::broadcast::Sender<crate::bus::ui::UiEvent>,
+    /// Flips to true on shutdown so long-lived streams end.
+    pub stopping: tokio::sync::watch::Receiver<bool>,
 }
 
 impl AppState {
@@ -59,6 +65,8 @@ impl AppState {
                 ..desk_jup_predict::Config::new(&config.solana_rpc_url)
             })),
             bus: Publisher::new(redis.clone()),
+            ui_events: tokio::sync::broadcast::channel(UI_EVENT_BUFFER).0,
+            stopping: crate::shutdown::watch(),
             config: Arc::new(config),
             db,
             redis,

@@ -380,6 +380,7 @@ dependencies = [
  "desk-phoenix",
  "dotenvy",
  "ed25519-dalek 2.2.0",
+ "futures-util",
  "hmac 0.13.0",
  "jsonwebtoken",
  "p256",

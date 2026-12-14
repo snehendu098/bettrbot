@@ -1,5 +1,6 @@
 mod publisher;
 mod subscriber;
+pub mod ui;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

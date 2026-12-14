@@ -64,7 +64,7 @@ export default function ExtensionConnect() {
             (state === "done"
               ? "bg-gain/10 text-gain"
               : state === "connecting"
-                ? "bg-brand text-white"
+                ? "bg-primary text-primary-foreground"
                 : "bg-destructive/10 text-destructive")
           }
         >

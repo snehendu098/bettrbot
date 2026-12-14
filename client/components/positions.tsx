@@ -6,95 +6,48 @@ import { cn } from "cn";
 
 import { AssetAvatar } from "@/components/asset-avatar";
 import { Segmented } from "@/components/ui/segmented";
-import { usePositions } from "@/hooks/use-positions";
-import type { PerpAccount, PredictPosition } from "@/lib/api";
+import { Name, Table, td } from "@/components/ui/table";
+import { Cmd, Empty, ErrorState, SkeletonRows } from "@/components/ui/states";
+import { useHoldings, usePerpAccounts, usePredictPositions } from "@/hooks/use-data";
+import type { Holding, PerpAccount, PredictPosition } from "@/lib/api";
 import { BOT_USERNAME } from "@/lib/config";
+import { cents, signedUsd, usd } from "@/lib/format";
 import { rowIn } from "@/lib/motion";
-import { TOKENS, usd, type Venue, VENUES } from "@/lib/mock";
+import { venueOf } from "@/lib/venues";
 
 type Tab = "spot" | "perps" | "predictions";
 
-const th = "[&>th]:bg-neutral-100 [&>th]:px-4 [&>th]:py-3 [&>th]:font-normal [&>th:first-child]:rounded-l-xl [&>th:first-child]:text-left [&>th:last-child]:rounded-r-xl [&>th]:text-right";
-const td = "[&>td]:px-4 [&>td]:py-3 [&>td]:text-right [&>td:first-child]:text-left";
-const signed = (n: number) => `${n >= 0 ? "+" : "−"}${usd(Math.abs(n))}`;
+// null = venue unreadable right now; never show it as $0.
+const orUnavailable = (n: number | null) => (n === null ? "unavailable" : usd(n));
 const tone = (n: number) => (n >= 0 ? "text-gain" : "text-destructive");
-const cents = (p: number) => `${Math.round(p * 100)}¢`;
 const baseSymbol = (s: string) => s.split(/[-/]/)[0].toUpperCase();
 
-function Table({ head, children }: { head: string[]; children: React.ReactNode }) {
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead className="text-muted-foreground">
-          <tr className={th}>
-            {head.map((h) => (
-              <th key={h}>{h}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="tabular-nums">{children}</tbody>
-      </table>
-    </div>
-  );
-}
-
-function Name({ title, detail }: { title: React.ReactNode; detail: React.ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <p className="truncate font-medium">{title}</p>
-      <p className="text-xs text-muted-foreground">{detail}</p>
-    </div>
-  );
-}
-
-function Note({ children, onRetry }: { children: React.ReactNode; onRetry?: () => void }) {
-  return (
-    <div className="py-10 text-center text-sm text-muted-foreground">
-      {children}
-      {onRetry && (
-        <button onClick={onRetry} className="ml-2 cursor-pointer font-medium text-foreground underline-offset-4 hover:underline">
-          Retry
-        </button>
-      )}
-    </div>
-  );
-}
-
-function Skeleton() {
-  return (
-    <div className="flex flex-col gap-3 py-3">
-      {[0, 1, 2].map((i) => (
-        <div key={i} className="flex items-center gap-3 px-4">
-          <div className="size-10 animate-pulse rounded-full bg-neutral-100" />
-          <div className="h-4 flex-1 animate-pulse rounded bg-neutral-100" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function SpotTable() {
+function SpotTable({ tokens }: { tokens: Holding[] }) {
+  if (!tokens.length)
+    return <Empty title="No tokens yet" hint="Deposit SOL or USDC to your bettr wallet to start trading." />;
   return (
     <Table head={["Token", "Price", "Balance", "Value"]}>
-      {TOKENS.map((t, i) => (
-        <motion.tr key={t.symbol} {...rowIn(i)} className={td}>
+      {tokens.map((t, i) => (
+        <motion.tr key={t.mint} {...rowIn(i)} className={td}>
           <td>
             <div className="flex items-center gap-3">
-              <AssetAvatar tokens={[t.symbol]} />
+              <AssetAvatar tokens={[t]} />
               <Name title={t.name} detail={t.symbol} />
             </div>
           </td>
           <td>
-            {usd(t.price)}
-            <p className={cn("text-xs", tone(t.change))}>
-              {t.change >= 0 ? "+" : ""}
-              {t.change}%
-            </p>
+            {usd(t.price_usd)}
+            {t.change_24h !== null && (
+              <p className={cn("text-xs", tone(t.change_24h))}>
+                {t.change_24h >= 0 ? "+" : ""}
+                {t.change_24h.toFixed(1)}%
+              </p>
+            )}
           </td>
           <td>
-            {t.balance.toLocaleString()} {t.symbol}
+            {t.balance.toLocaleString(undefined, { maximumFractionDigits: 6 })} {t.symbol}
           </td>
-          <td className="font-medium">{usd(t.price * t.balance)}</td>
+          <td className="font-medium">{usd(t.value_usd)}</td>
         </motion.tr>
       ))}
     </Table>
@@ -103,17 +56,18 @@ function SpotTable() {
 
 function PerpsTable({ accounts }: { accounts: PerpAccount[] }) {
   const rows = accounts.flatMap((a) => a.positions.map((p) => ({ ...p, venue: a.venue })));
-  if (!rows.length) return <Note>No open perp positions. Tweet @{BOT_USERNAME} to open one.</Note>;
+  if (!rows.length)
+    return <Empty title="No open perp positions" hint={<>Tweet <Cmd>@{BOT_USERNAME}</Cmd> to open one.</>} />;
   return (
     <Table head={["Market", "Size", "Entry / Mark", "Margin", "uPnL"]}>
       {rows.map((p, i) => {
         const sym = baseSymbol(p.symbol);
-        const venue = p.venue in VENUES ? (p.venue as Venue) : undefined;
+        const venue = venueOf(p.venue);
         return (
           <motion.tr key={`${p.venue}-${p.symbol}-${p.side}`} {...rowIn(i)} className={td}>
             <td>
               <div className="flex items-center gap-3">
-                <AssetAvatar tokens={[sym]} venue={venue} />
+                <AssetAvatar tokens={[{ symbol: sym }]} venue={p.venue} />
                 <Name
                   title={
                     <>
@@ -123,7 +77,7 @@ function PerpsTable({ accounts }: { accounts: PerpAccount[] }) {
                       {sym}
                     </>
                   }
-                  detail={`${venue ? VENUES[venue].name : p.venue}${p.liqPx ? ` · liq ${usd(p.liqPx)}` : ""}`}
+                  detail={`${venue ? venue.name : p.venue}${p.liqPx ? ` · liq ${usd(p.liqPx)}` : ""}`}
                 />
               </div>
             </td>
@@ -138,7 +92,7 @@ function PerpsTable({ accounts }: { accounts: PerpAccount[] }) {
               <p className="text-xs text-muted-foreground">{usd(p.mark)}</p>
             </td>
             <td>{usd(p.margin)}</td>
-            <td className={cn("font-medium", tone(p.uPnl))}>{signed(p.uPnl)}</td>
+            <td className={cn("font-medium", tone(p.uPnl))}>{signedUsd(p.uPnl)}</td>
           </motion.tr>
         );
       })}
@@ -148,18 +102,14 @@ function PerpsTable({ accounts }: { accounts: PerpAccount[] }) {
 
 function PredictionsTable({ positions }: { positions: PredictPosition[] }) {
   if (!positions.length)
-    return (
-      <Note>
-        No prediction positions. Tweet <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">@{BOT_USERNAME} m y CODE $5</code>
-      </Note>
-    );
+    return <Empty title="No prediction positions" hint={<>Tweet <Cmd>@{BOT_USERNAME} m y CODE $5</Cmd> (min $5)</>} />;
   return (
     <Table head={["Market", "Contracts", "Avg / Mark", "Value", "PnL"]}>
       {positions.map((p, i) => (
         <motion.tr key={`${p.market_id}-${p.outcome}`} {...rowIn(i)} className={td}>
           <td className="max-w-md">
             <div className="flex items-center gap-3">
-              <AssetAvatar tokens={[]} venue="jupiter" />
+              <AssetAvatar tokens={[]} venue="jupiter_predict" />
               <Name
                 title={p.title ?? `Market ${p.market_id.slice(0, 8)}…`}
                 detail={
@@ -167,7 +117,7 @@ function PredictionsTable({ positions }: { positions: PredictPosition[] }) {
                     <span className={cn("font-medium", p.outcome === "yes" ? "text-gain" : "text-destructive")}>
                       {p.outcome === "yes" ? "Yes" : "No"}
                     </span>
-                    {p.code && <span className="rounded bg-brand px-1.5 font-mono text-[10px] text-white">{p.code}</span>}
+                    {p.code && <span className="rounded bg-primary px-1.5 font-mono text-[10px] text-primary-foreground">{p.code}</span>}
                     {p.claimable && <span className="text-gain">· Won, auto-claiming</span>}
                     {!p.claimable && p.market_status && p.market_status !== "open" && <span>· {p.market_status}</span>}
                   </span>
@@ -181,7 +131,7 @@ function PredictionsTable({ positions }: { positions: PredictPosition[] }) {
             <p className="text-xs text-muted-foreground">{cents(p.mark_price)}</p>
           </td>
           <td className="font-medium">{usd(p.value_usd)}</td>
-          <td className={cn("font-medium", tone(p.pnl_usd))}>{signed(p.pnl_usd)}</td>
+          <td className={cn("font-medium", tone(p.pnl_usd))}>{signedUsd(p.pnl_usd)}</td>
         </motion.tr>
       ))}
     </Table>
@@ -190,12 +140,13 @@ function PredictionsTable({ positions }: { positions: PredictPosition[] }) {
 
 export function Positions() {
   const [tab, setTab] = useState<Tab>("spot");
-  const { loading, perps, predictions, retry } = usePositions();
+  const holdings = useHoldings();
+  const perps = usePerpAccounts();
+  const predictions = usePredictPositions();
 
-  const perpCount = perps.data?.reduce((n, a) => n + a.positions.length, 0);
   const counts: Record<Tab, number | undefined> = {
-    spot: TOKENS.length,
-    perps: perpCount,
+    spot: holdings.data?.tokens.length,
+    perps: perps.data?.reduce((n, a) => n + a.positions.length, 0),
     predictions: predictions.data?.length,
   };
   const label = (t: Tab, name: string) => (
@@ -205,12 +156,13 @@ export function Positions() {
     </>
   );
 
+  const q = { spot: holdings, perps, predictions }[tab];
   const body = () => {
-    if (tab === "spot") return <SpotTable />;
-    if (loading) return <Skeleton />;
-    const slice = tab === "perps" ? perps : predictions;
-    if (slice.error) return <Note onRetry={retry}>Couldn’t load {tab}.</Note>;
-    return tab === "perps" ? <PerpsTable accounts={perps.data ?? []} /> : <PredictionsTable positions={predictions.data ?? []} />;
+    if (q.loading) return <SkeletonRows />;
+    if (q.error) return <ErrorState what={tab === "spot" ? "balances" : tab} onRetry={q.retry} />;
+    if (tab === "spot") return <SpotTable tokens={holdings.data!.tokens} />;
+    if (tab === "perps") return <PerpsTable accounts={perps.data!} />;
+    return <PredictionsTable positions={predictions.data!} />;
   };
 
   return (
@@ -220,7 +172,11 @@ export function Positions() {
           <h2 id="positions-h" className="text-lg font-semibold">
             Positions
           </h2>
-          <p className="text-sm text-muted-foreground">Spot balances, perps and prediction markets</p>
+          <p className="text-sm text-muted-foreground tabular-nums">
+            {holdings.data
+              ? `Perps ${orUnavailable(holdings.data.perps_collateral_usd)} · Predictions ${orUnavailable(holdings.data.predictions_usd)}`
+              : "Spot balances, perps and prediction markets"}
+          </p>
         </div>
         <Segmented
           className="w-full sm:w-auto"
@@ -235,7 +191,7 @@ export function Positions() {
       </div>
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
-          key={`${tab}-${loading}`}
+          key={`${tab}-${q.loading}-${Boolean(q.error)}`}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}

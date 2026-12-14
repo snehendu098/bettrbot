@@ -104,6 +104,8 @@ pub struct SpotRequest {
     pub user_id: Uuid,
     pub post_id: Option<Uuid>,
     pub intent: SpotIntent,
+    /// Run every check, then stop before signing (previews). `DRY_RUN` forces it too.
+    pub dry_run: bool,
 }
 
 /// Prices a trade for `taker` without sending anything.
@@ -194,7 +196,7 @@ pub async fn execute(state: &AppState, request: &SpotRequest) -> Result<Receipt,
         }
     }
 
-    if state.config.dry_run {
+    if request.dry_run || state.config.dry_run {
         return Err(SpotError::DryRun(crate::services::replies::spot_preview(&quote)));
     }
     let transaction = build_transaction(state, &quote, &wallet.address).await?;

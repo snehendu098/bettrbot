@@ -183,6 +183,46 @@ fn parse_perp(words: &[&str]) -> Result<PerpIntent, ParseError> {
     Ok(PerpIntent { action, symbol: parse_perp_symbol(symbol)?, venue })
 }
 
+/// Canonical command text for `intent`; `parse(to_command(i)) == i`. Used to hand copy-trade
+/// commands to the extension without echoing raw tweet text.
+pub fn to_command(intent: &Intent) -> String {
+    match intent {
+        Intent::Spot(spot) => {
+            let side = match spot.side {
+                Side::Buy => "b",
+                Side::Sell => "s",
+            };
+            let token = match &spot.token {
+                TokenRef::Symbol(symbol) => symbol,
+                TokenRef::Mint(mint) => mint,
+            };
+            format!("s {side} {token} {}", spot.amount.normalize())
+        }
+        Intent::Perp(perp) => {
+            let action = match perp.action {
+                PerpAction::Open { side: PerpSide::Long, margin_usd, leverage } => {
+                    format!("l {} {} {leverage}x", perp.symbol, margin_usd.normalize())
+                }
+                PerpAction::Open { side: PerpSide::Short, margin_usd, leverage } => {
+                    format!("s {} {} {leverage}x", perp.symbol, margin_usd.normalize())
+                }
+                PerpAction::Close => format!("c {}", perp.symbol),
+            };
+            let venue = match perp.venue {
+                Some(PerpVenue::Phoenix) => " phx",
+                Some(PerpVenue::Pacifica) => " pac",
+                None => "",
+            };
+            format!("p {action}{venue}")
+        }
+        Intent::Predict(bet) => match bet.action {
+            PredictAction::Buy { outcome: Outcome::Yes, usd } => format!("m y {} {}", bet.code, usd.normalize()),
+            PredictAction::Buy { outcome: Outcome::No, usd } => format!("m n {} {}", bet.code, usd.normalize()),
+            PredictAction::Close => format!("m c {}", bet.code),
+        },
+    }
+}
+
 fn parse_predict(words: &[&str]) -> Result<PredictIntent, ParseError> {
     let (action, code) = match words {
         [action, code] if action.eq_ignore_ascii_case("c") => (PredictAction::Close, code),
@@ -352,5 +392,22 @@ mod tests {
         assert_eq!(parse("m y bitcoin $10"), Err(ParseError::BadMarketCode));
         assert_eq!(parse("m y K7Q2 $0"), Err(ParseError::BadAmount));
         assert_eq!(parse("m c K7Q2 $10"), Err(ParseError::BadPredictSyntax));
+    }
+
+    #[test]
+    fn commands_render_canonically_and_round_trip() {
+        let cases = [
+            ("S B bonk 0.10", "s b bonk 0.1"),
+            ("s s EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v 5", "s s EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v 5"),
+            ("p l sol $20 3x phoenix", "p l SOL 20 3x phx"),
+            ("P C btc", "p c BTC"),
+            ("m n o1li 5.50", "m n 0111 5.5"),
+            ("m c K7Q2", "m c K7Q2"),
+        ];
+        for (input, canonical) in cases {
+            let intent = parse(input).unwrap();
+            assert_eq!(to_command(&intent), canonical, "{input}");
+            assert_eq!(parse(canonical).unwrap(), intent, "round trip {input}");
+        }
     }
 }
