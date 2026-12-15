@@ -2,10 +2,10 @@
   composes: section from "@/styles/shared.module.css";
   display: grid;
   grid-template-columns: 60% 1fr 1fr;
-  grid-template-rows: 115px 115px;
+  grid-template-rows: repeat(3, 115px);
 }
 .text {
-  grid-row: span 2;
+  grid-row: span 3;
   padding: 52px 44px 0;
 }
 .cell {
@@ -37,7 +37,8 @@
     border-bottom: 0;
   }
   .venues > :nth-child(2),
-  .venues > :nth-child(4) {
+  .venues > :nth-child(4),
+  .venues > :nth-child(6) {
     border-left: 0;
   }
 }

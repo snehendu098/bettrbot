@@ -4,18 +4,19 @@ import { MARKETS } from "@/content/markets";
 import { external } from "@/lib/external";
 import shared from "@/styles/shared.module.css";
 import { SolanaMark } from "../art/SolanaMark";
+import { TextAnimate } from "../ui/text-animate";
 import s from "./Markets.module.css";
 
 export function Markets() {
   return (
     <section className={s.markets}>
       <div className={s.text}>
-        <h2 className={shared.h2}>Trade any Solana token</h2>
-        <p className={shared.sub}>
-          Majors to fresh memecoins, by ticker or mint,
-          <br />
-          plus perps on every coin Phoenix lists.
-        </p>
+        <TextAnimate as="h2" className={shared.h2} by="word" animation="blurInUp" once>
+          Trade any Solana token
+        </TextAnimate>
+        <TextAnimate as="p" className={shared.sub} by="line" animation="blurInUp" delay={0.3} once>
+          {"Majors to fresh memecoins, by ticker or mint,\nplus perps on every coin Phoenix lists."}
+        </TextAnimate>
         <div className={shared.buttons} style={{ marginTop: 20 }}>
           <a className={shared.pillLight} href={docs("grammar")} {...external}>See every command</a>
         </div>

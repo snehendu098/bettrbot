@@ -7,6 +7,7 @@ import { Hero } from "@/components/sections/Hero";
 import { Markets } from "@/components/sections/Markets";
 import { Stories } from "@/components/sections/Stories";
 import { Venues } from "@/components/sections/Venues";
+import { FadeIn } from "@/components/ui/FadeIn";
 import { Hatch } from "@/components/ui/Hatch";
 import shared from "@/styles/shared.module.css";
 
@@ -21,18 +22,30 @@ export default function Home() {
       <SmoothScroll />
       <Navbar />
       <main className={shared.frame}>
-        <Hero />
+        <FadeIn>
+          <Hero />
+        </FadeIn>
         <Hatch />
-        <Features />
+        <FadeIn>
+          <Features />
+        </FadeIn>
         <Hatch />
-        <Venues />
+        <FadeIn>
+          <Venues />
+        </FadeIn>
         <Hatch />
-        <Markets />
+        <FadeIn>
+          <Markets />
+        </FadeIn>
         <Hatch />
-        <Stories />
+        <FadeIn>
+          <Stories />
+        </FadeIn>
         <Hatch />
       </main>
-      <Footer />
+      <FadeIn>
+        <Footer />
+      </FadeIn>
     </div>
   );
 }

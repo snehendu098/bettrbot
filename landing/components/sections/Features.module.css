@@ -1,128 +1,211 @@
 .intro {
   padding-top: 50px;
 }
+.heading {
+  font-size: 48px;
+  line-height: 1.15;
+  letter-spacing: -1px;
+}
+/* dark text on the yellow marker */
+.marked {
+  color: #111;
+}
+@media (max-width: 760px) {
+  .heading {
+    font-size: 32px;
+  }
+}
 
-/* bento: tall green card left, orange over blue on the right (reference at 1x) */
-.bento {
+/* three columns side by side across the full frame, split by the page's hairlines */
+.panel {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 280px 280px;
+  grid-template-columns: repeat(3, 1fr);
   margin-top: 40px;
   border-top: 1px solid var(--line);
 }
-.tall {
-  grid-row: span 2;
-}
-.bento > :nth-child(2),
-.bento > :nth-child(3) {
-  border-left: 1px solid var(--line);
-}
-.bento > :nth-child(2) {
-  border-bottom: 1px solid var(--line);
-}
-.card {
+.column {
   position: relative;
   overflow: hidden;
-  padding: 26px 26px 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 40px;
+  min-height: 360px;
+  padding: 36px 26px 30px;
 }
-.card h3 {
+.column + .column {
+  border-left: 1px solid var(--line);
+}
+.title,
+.foot {
   position: relative;
   z-index: 1;
-  margin: 10px 0 0;
-  font-size: 19px;
+}
+.title {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.2;
   font-weight: 400;
-  letter-spacing: -0.3px;
+  letter-spacing: -0.5px;
   color: #f2f2f2;
 }
-.card p {
-  position: relative;
-  z-index: 1;
+.tag {
+  margin: 0;
+  font-family: var(--font-mono), monospace;
+  font-size: 10px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: #8a8a8a;
+  transition: color 0.4s ease;
+}
+.body {
   margin: 12px 0 0;
-  max-width: 345px;
+  max-width: 330px;
   font-size: 12.5px;
   line-height: 21px;
   color: #a3a3a3;
-}
-.narrow p {
-  max-width: 215px;
-}
-/* grained colour field filling the right 52% of a small cell; art keeps cell scale */
-.fieldSide {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 52%;
-  overflow: hidden;
-}
-.art {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 100%;
-  height: auto;
-}
-.fieldSide .art {
-  left: auto;
-  right: 0;
-  width: calc(100% / 0.52);
-}
-/* grained colour field filling the tall cell's lower 72% */
-.fieldBottom {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 72%;
-  overflow: hidden;
-}
-/* the venue stack sits lower so the field crops its base */
-.stackArt {
-  composes: art;
-  bottom: -14px;
+  transition: color 0.4s ease;
 }
 
-/* bento stacks: each card gets its art as a full-width block under the copy */
+/* hover reveal: photo eases in under a colour wash ("color" blend keeps its light and shade,
+   takes the hue) and a dark shade so the copy stays readable */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+.photo {
+  object-fit: cover;
+  transform: scale(1.06);
+  transition: transform 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tint {
+  position: absolute;
+  inset: 0;
+  mix-blend-mode: color;
+}
+/* black wash with a vignette: edges darkest, plus extra depth behind the title and the copy */
+.shade {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0.3) 0%, rgba(0, 0, 0, 0.85) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, transparent 30%, transparent 50%, rgba(0, 0, 0, 0.75) 100%);
+}
+.column:hover .backdrop {
+  opacity: 1;
+}
+.column:hover .photo {
+  transform: scale(1);
+}
+/* inline venue logos: collapsed to zero width at rest; on hover each opens in front of its name,
+   staggered through the sentence, and the line reflows smoothly as they grow */
+.venue {
+  white-space: nowrap;
+}
+.venueLogo {
+  display: inline-block;
+  width: 0;
+  height: 1.35em;
+  margin-right: 0;
+  vertical-align: -0.35em;
+  border-radius: 5px;
+  opacity: 0;
+  transform: scale(0.5);
+  transition:
+    width 0.35s ease,
+    margin-right 0.35s ease,
+    opacity 0.2s ease,
+    transform 0.35s ease;
+}
+.column:hover .venueLogo {
+  width: 1.35em;
+  margin-right: 0.35em;
+  opacity: 1;
+  transform: none;
+  transition:
+    width 0.5s cubic-bezier(0.22, 1, 0.36, 1) calc(0.1s + var(--order) * 60ms),
+    margin-right 0.5s cubic-bezier(0.22, 1, 0.36, 1) calc(0.1s + var(--order) * 60ms),
+    opacity 0.4s ease calc(0.18s + var(--order) * 60ms),
+    transform 0.55s cubic-bezier(0.22, 1, 0.36, 1) calc(0.18s + var(--order) * 60ms);
+}
+/* X's app tile: white mark on a black rounded square, opened like the venue logos */
+.xTile {
+  --order: 0;
+  vertical-align: -0.3em;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid #333;
+  color: #fff;
+}
+.xTile svg {
+  display: block;
+  width: 58%;
+  height: 58%;
+  margin: 21%;
+}
+.column:hover .xTile {
+  margin-right: 0;
+}
+/* the plain letter folds away as the tile opens */
+.xLetter {
+  display: inline-block;
+  max-width: 1em;
+  overflow: hidden;
+  vertical-align: bottom;
+  transition:
+    max-width 0.4s ease,
+    opacity 0.25s ease;
+}
+.column:hover .xLetter {
+  max-width: 0;
+  opacity: 0;
+  transition:
+    max-width 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.1s,
+    opacity 0.2s ease 0.1s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .xLetter,
+  .column:hover .xLetter {
+    transition: none;
+  }
+  .venueLogo,
+  .column:hover .venueLogo {
+    transform: none;
+    transition: none;
+  }
+}
+.column:hover .body,
+.column:hover .tag {
+  color: #f2f2f2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .photo {
+    transform: none;
+    transition: none;
+  }
+}
+
+/* columns stack on narrow screens */
 @media (max-width: 1024px) {
-  .bento {
+  .panel {
     grid-template-columns: 1fr;
-    grid-template-rows: auto;
   }
-  .tall {
-    grid-row: auto;
-    height: 520px;
+  .column {
+    min-height: 300px;
   }
-  .tall .fieldBottom {
-    height: 64%;
-  }
-  .narrow {
-    height: 380px;
-  }
-  .bento > :nth-child(2),
-  .bento > :nth-child(3) {
+  .column + .column {
     border-left: 0;
     border-top: 1px solid var(--line);
   }
-  .bento > :nth-child(2) {
-    border-bottom: 0;
+}
+@media (max-width: 760px) {
+  .column {
+    min-height: 240px;
+    padding: 28px 20px;
   }
-  .card p,
-  .narrow p {
-    max-width: none;
-  }
-  .fieldSide {
-    top: auto;
-    width: 100%;
-    height: 58%;
-  }
-  /* art keeps roughly its desktop size instead of stretching across a wide stacked card */
-  .fieldSide .art {
-    width: min(100%, 520px);
-  }
-  .stackArt {
-    left: 50%;
-    right: auto;
-    width: min(100%, 560px);
-    transform: translateX(-50%);
+  .title {
+    font-size: 21px;
   }
 }

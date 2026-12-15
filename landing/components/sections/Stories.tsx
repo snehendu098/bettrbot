@@ -3,17 +3,16 @@ import { STORIES } from "@/content/stories";
 import { external } from "@/lib/external";
 import shared from "@/styles/shared.module.css";
 import { PixelField } from "../art/PixelField";
+import { TextAnimate } from "../ui/text-animate";
 import s from "./Stories.module.css";
 
 export function Stories() {
   return (
     <>
       <section className={s.head}>
-        <h2 className={shared.h2}>
-          Meet the traders we
-          <br />
-          build for
-        </h2>
+        <TextAnimate as="h2" className={shared.h2} by="line" animation="blurInUp" once>
+          {"No need to open another app,\njust post it"}
+        </TextAnimate>
         <div className={shared.buttons} style={{ marginTop: 22 }}>
           <a className={shared.pillLight} href={docs("quickstart")} {...external}>Make your first trade</a>
         </div>
@@ -27,7 +26,9 @@ export function Stories() {
               <span className={s.role}>{st.role}</span>
             </div>
             <div className={s.stat}>{st.stat}</div>
-            <p className={s.quote}>{st.body}</p>
+            <TextAnimate as="p" className={s.quote} by="word" animation="fadeIn" once>
+              {st.body}
+            </TextAnimate>
           </div>
         ))}
       </div>

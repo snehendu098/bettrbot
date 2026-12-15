@@ -11,7 +11,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 
 const SLIDES = [
   { title: "Tweet a trade. bettr buys it from your wallet.", cmd: "@bettrbot0 s b BONK 0.1", caption: "Spot", sub: "Any Solana token, swapped in seconds" },
-  { title: "Go long or short with leverage, from a post.", cmd: "@bettrbot0 p l SOL $10 5x", caption: "Perps", sub: "Phoenix and Pacifica" },
+  { title: "Go long or short with leverage, from a post.", cmd: "@bettrbot0 p l SOL $10 5x", caption: "Perps", sub: "On Phoenix" },
   { title: "See a trade you like? Reply with the same one.", cmd: "Reply with this trade", caption: "Copy a trade", sub: "One click with the bettr extension for X" },
 ];
 const AUTO_MS = 6000;

@@ -3,11 +3,19 @@ import { APP_URL, BOT_HANDLE, docs } from "@/content/links";
 import { VENUES } from "@/content/venues";
 import { external } from "@/lib/external";
 import shared from "@/styles/shared.module.css";
-import Topography from "../Topography";
+import Topography from "../art/Topography";
+import { InteractiveHoverButton } from "../ui/interactive-hover-button";
 import { VenueLink } from "../ui/VenueLink";
+import ShinyText from "../ui/ShinyText";
+import { XMark } from "../ui/XMark";
+import { TextAnimate } from "../ui/text-animate";
 import s from "./Hero.module.css";
 
 const LOGO_ROW = Object.values(VENUES);
+
+/** Solana's official wordmark: gradient mark plus the SOLANA lettering. */
+const SOLANA_LOGO = <Image src="/brand/solana-wordmark.png" alt="Solana" width={2584} height={384} className={s.wordmark} />;
+
 
 export function Hero() {
   return (
@@ -18,18 +26,28 @@ export function Hero() {
         </div>
         <div className={s.text}>
           <h1 className={`${s.h1} ${shared.center}`}>
-            Trade on Solana from
-            <br />
-            your X timeline
+            <span className={s.line}>
+              <ShinyText color="#d6d6d6" shineColor="#ffffff" speed={3} delay={2}>
+                Trade on {SOLANA_LOGO}
+              </ShinyText>
+            </span>
+            <span className={`${s.line} ${s.dim}`}>
+              <ShinyText color="rgba(255,255,255,0.62)" shineColor="#ffffff" speed={3} delay={2}>
+                from your <XMark className={s.xMark} role="img" aria-label="X" /> timeline
+              </ShinyText>
+            </span>
           </h1>
-          <p className={`${shared.sub} ${shared.center}`}>
-            Tag @{BOT_HANDLE} in a post with a short command.
-            <br />
-            bettr trades from your own wallet, inside your limits.
-          </p>
+          <a className={s.powered} href={VENUES.coingecko.url} {...external}>
+            Powered by
+            {/* official CoinGecko logo, unmodified */}
+            <Image src="/brand/coingecko-dark.svg" alt="CoinGecko" width={110} height={24} />
+          </a>
+          <TextAnimate as="p" className={`${shared.sub} ${shared.center} ${s.lead}`} by="line" animation="blurInUp" delay={0.2} once>
+            {`Tag @${BOT_HANDLE} in a post with a short command.\nbettr trades from your own wallet, inside your limits.`}
+          </TextAnimate>
           <div className={shared.buttons}>
             <a className={shared.pillLight} href={APP_URL} {...external}>Open the app</a>
-            <a className={shared.pillDark} href={docs()} {...external}>Read the docs</a>
+            <InteractiveHoverButton href={docs()} {...external}>Read the docs</InteractiveHoverButton>
           </div>
         </div>
         <div className={s.console}>

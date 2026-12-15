@@ -29,6 +29,48 @@
   font-weight: 400;
   margin: 0;
 }
+/* each phrase on its own tight line; logos sit inline at cap height */
+.line {
+  display: block;
+  line-height: 1.02;
+}
+.dim {
+  color: rgba(255, 255, 255, 0.7);
+}
+/* logos sit inline in the heading, on the text baseline */
+.wordmark {
+  display: inline-block;
+  width: auto;
+  height: 0.62em;
+  vertical-align: baseline;
+}
+.xMark {
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  vertical-align: -0.04em;
+}
+
+.powered {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 22px;
+  font-size: 13px;
+  color: var(--muted);
+  text-decoration: none;
+}
+.powered:hover {
+  color: #f2f2f2;
+}
+.powered img {
+  display: block;
+  width: auto;
+  height: 22px;
+}
+.lead {
+  margin-top: 26px;
+}
 .console {
   position: relative;
   z-index: 1;
