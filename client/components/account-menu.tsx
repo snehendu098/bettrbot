@@ -24,9 +24,9 @@ export function AccountMenu({ username, avatar, wallet, onLogout, onEditRules }:
           <Menu.Popup className="w-72 rounded-2xl border bg-popover text-popover-foreground p-2 shadow-xl origin-(--transform-origin) transition-[opacity,scale] data-starting-style:opacity-0 data-starting-style:scale-95 data-ending-style:opacity-0 data-ending-style:scale-95">
             <Menu.LinkItem href={`https://x.com/${username}`} target="_blank" rel="noreferrer" className={item}>
               <User />
-              <span className="text-foreground">My profile</span>
-              <span className="font-normal">@{username}</span>
-              <ExternalLink className="ml-auto" />
+              <span className="text-foreground">Profile</span>
+              <span className="ml-auto font-normal">@{username}</span>
+              <ExternalLink />
             </Menu.LinkItem>
             {wallet && (
               <Menu.Item className={item} onClick={() => navigator.clipboard.writeText(wallet)}>
