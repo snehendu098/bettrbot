@@ -11,6 +11,8 @@
 @bettrbot0 d b BONK 1 4 1h     DCA 1 SOL into BONK, 4 buys, one per hour
 ```
 
+> **Beta.** bettr is in beta and trades real funds on Solana mainnet. Start small and set tight limits.
+
 Built for **Long Tail: a CoinGecko API hackathon on Solana** (Superteam × CoinGecko), **Trading & Financial Markets** track.
 
 | | |

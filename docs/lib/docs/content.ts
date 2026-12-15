@@ -35,6 +35,9 @@ export const PAGES: DocPage[] = [
         p: `Tag **${BOT}** in a post or reply with a short command. bettr trades from your own wallet, inside limits you set, and replies in the thread with the result.`,
       },
       {
+        note: "bettr is in **beta** and trades real funds on Solana mainnet. Start small and set tight limits.",
+      },
+      {
         code: `${BOT} s b BONK 0.1        # buy BONK with 0.1 SOL\n${BOT} p l SOL $10 5x      # long SOL, $10 margin, 5x`,
       },
       { h: "How a command reads" },
