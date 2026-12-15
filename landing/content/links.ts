@@ -14,7 +14,7 @@ export const COINGECKO_API_URL = "https://www.coingecko.com/en/api";
 
 export const NAV_LINKS: Link[] = [
   { label: "Venues", href: "/#venues" },
-  { label: "Safety", href: "/#security" },
+  { label: "Safety", href: docs("safety") },
   { label: "Docs", href: docs() },
 ];
 
@@ -24,7 +24,7 @@ export const FOOTER_COLUMNS: { title: string; links: Link[] }[] = [
     links: [
       { label: "Jupiter", href: VENUES.jupiter.url, external: true },
       { label: "Phoenix", href: VENUES.phoenix.url, external: true },
-      { label: "Pacifica", href: VENUES.pacifica.url, external: true },
+      { label: "Meteora", href: VENUES.meteora.url, external: true },
     ],
   },
   {

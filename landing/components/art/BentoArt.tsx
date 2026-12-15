@@ -17,7 +17,7 @@ export function VenueStack({ className }: { className: string }) {
   const layers = [
     { cy: 300, label: "JUPITER", logo: VENUES.jupiter.logo },
     { cy: 250, label: "PHOENIX", logo: VENUES.phoenix.logo },
-    { cy: 200, label: "PACIFICA", logo: VENUES.pacifica.logo },
+    { cy: 200, label: "METEORA", logo: VENUES.meteora.logo },
   ];
   return (
     <svg

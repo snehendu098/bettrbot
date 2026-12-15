@@ -10,7 +10,7 @@ export function Footer() {
         <div className={s.left}>
           <Brand large className={s.mark} />
           <p className={s.desc}>
-            Trade Solana from your X timeline. Tag @{BOT_HANDLE} with a short command, and bettr trades from your own
+            Trade on Solana from your X timeline. Tag @{BOT_HANDLE} with a short command, and bettr trades from your own
             wallet, inside limits you set.
           </p>
         </div>

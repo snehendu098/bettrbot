@@ -47,88 +47,53 @@
   mask-image: linear-gradient(to bottom, transparent 62%, #000 90%);
   pointer-events: none;
 }
-/* the post-and-reply card under the hero copy */
-.thread {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  border-radius: 10px;
-  background: #111;
-  padding: 26px 30px 64px;
-  text-align: left;
-}
-.post {
-  display: flex;
-  gap: 14px;
-  padding: 18px 0;
-}
-.post + .post {
-  border-top: 1px solid #262626;
-}
-.avatar {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #3b3b3b, #232323);
-}
-.bot {
-  display: grid;
-  place-items: center;
-  background: #1f1f1f;
-  border: 1px solid #333;
-}
-.body {
-  min-width: 0;
-}
-.meta {
-  font-size: 13.5px;
-  color: var(--muted);
-}
-.meta b {
-  color: #f2f2f2;
-  font-weight: 600;
-}
-.command {
-  margin: 6px 0 0;
-  font-family: var(--font-mono), monospace;
-  font-size: 20px;
-  letter-spacing: -0.2px;
-  color: #f2f2f2;
-}
-.mention {
-  color: #4aa3f0;
-}
-.reply {
-  margin: 6px 0 0;
-  font-size: 15px;
-  line-height: 22px;
-  color: #e6e6e6;
-}
-.line {
+.consoleImg {
   display: block;
-}
-.tx {
-  margin: 8px 0 0;
-  font-size: 13px;
-  color: var(--muted);
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
 }
 
+/* venue row drifts left on a loop; pauses on hover, stops for reduced motion */
 .logos {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  overflow: hidden;
   height: 100px;
   border-top: 1px solid var(--line);
 }
-.logos > div {
+.track {
+  display: flex;
+  width: max-content;
+  height: 100%;
+  animation: drift 40s linear infinite;
+}
+.logos:hover .track,
+.logos:focus-within .track {
+  animation-play-state: paused;
+}
+.set {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.set li {
   display: grid;
   place-items: center;
+  width: 264px;
+  border-right: 1px solid var(--line);
   font-size: 19px;
   font-weight: 600;
   letter-spacing: -0.4px;
 }
-.logos > div + div {
-  border-left: 1px solid var(--line);
+@keyframes drift {
+  to {
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .track {
+    animation: none;
+  }
 }
 
 @media (max-width: 1024px) {
@@ -156,42 +121,11 @@
   .hero {
     padding-bottom: 32px;
   }
-  .thread {
-    padding: 10px 14px 28px;
-  }
-  .post {
-    gap: 10px;
-  }
-  .avatar {
-    width: 32px;
-    height: 32px;
-  }
-  .command {
-    font-size: 15px;
-  }
-  .reply {
-    font-size: 13.5px;
-    line-height: 19px;
-  }
   .logos {
-    grid-template-columns: repeat(2, 1fr);
-    height: auto;
-  }
-  .logos > div {
     height: 64px;
+  }
+  .set li {
+    width: 168px;
     font-size: 16px;
-    border-top: 1px solid var(--line);
-  }
-  .logos > div + div {
-    border-left: 0;
-  }
-  .logos > div:nth-child(even) {
-    border-left: 1px solid var(--line);
-  }
-  .logos > div:first-child {
-    border-top: 0;
-  }
-  .logos > div:last-child {
-    grid-column: 1 / -1;
   }
 }

@@ -35,8 +35,8 @@ export function Features() {
         <article className={`${s.card} ${s.tall}`}>
           <h3>Best route</h3>
           <p>
-            Spot quotes Jupiter, Meteora, Orca, Raydium and PumpSwap, starting from the deepest pool CoinGecko
-            reports. Perps take the best price across Phoenix and Pacifica.
+            Spot quotes Jupiter, Meteora, Orca, Raydium and PumpSwap from the deepest pool CoinGecko reports.
+            Perps fill on Phoenix.
           </p>
           <div className={s.fieldBottom} style={{ background: "linear-gradient(135deg, #fcd116, #e0a800)" }}>
             <Grain id="g-bento1" opacity={0.45} />

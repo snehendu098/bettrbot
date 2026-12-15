@@ -14,7 +14,7 @@ export function Markets() {
         <p className={shared.sub}>
           Majors to fresh memecoins, by ticker or mint,
           <br />
-          plus perps on the coins Phoenix and Pacifica list.
+          plus perps on every coin Phoenix lists.
         </p>
         <div className={shared.buttons} style={{ marginTop: 20 }}>
           <a className={shared.pillLight} href={docs("grammar")} {...external}>See every command</a>

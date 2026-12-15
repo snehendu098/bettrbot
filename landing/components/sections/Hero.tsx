@@ -6,56 +6,7 @@ import shared from "@/styles/shared.module.css";
 import { VenueLink } from "../ui/VenueLink";
 import s from "./Hero.module.css";
 
-const LOGO_ROW = [VENUES.jupiter, VENUES.meteora, VENUES.raydium, VENUES.phoenix, VENUES.pacifica];
-
-type Post = { who: string; handle: string; when: string; bot?: boolean; command?: string; reply?: string[]; link?: boolean };
-
-/** A trade from a post, then someone copying it at half size: how bettr trades start and end. */
-const THREAD: Post[] = [
-  { who: "you", handle: "you", when: "2m", command: "s b BONK 0.1" },
-  {
-    who: "bettr",
-    handle: BOT_HANDLE,
-    when: "2m",
-    bot: true,
-    reply: ["Bought 4.1M BONK for 0.1 SOL via Jupiter.", "Passed CoinGecko checks: liquidity, pool age, holders, mint and freeze authority, honeypot."],
-    link: true,
-  },
-  { who: "a friend", handle: "friend", when: "now", command: "copy 0.5x" },
-  { who: "bettr", handle: BOT_HANDLE, when: "now", bot: true, reply: ["Bought 2M BONK for 0.05 SOL via Jupiter, from their wallet and inside their limits."], link: true },
-];
-
-function Thread() {
-  return (
-    <div className={s.thread} role="img" aria-label={`A post tagging @${BOT_HANDLE} to buy BONK with 0.1 SOL, the bot's reply with the fill and the CoinGecko checks, then a friend replying copy 0.5x and getting the same trade at half size`}>
-      {THREAD.map((p, i) => (
-        <div key={i} className={s.post}>
-          <span className={p.bot ? `${s.avatar} ${s.bot}` : s.avatar} aria-hidden>
-            {p.bot && <Image src="/bettr-logo.png" alt="" width={22} height={22} />}
-          </span>
-          <div className={s.body}>
-            <div className={s.meta}>
-              <b>{p.who}</b> <span>@{p.handle} · {p.when}</span>
-            </div>
-            {p.command && (
-              <p className={s.command}>
-                <span className={s.mention}>@{BOT_HANDLE}</span> {p.command}
-              </p>
-            )}
-            {p.reply && (
-              <p className={s.reply}>
-                {p.reply.map((line, j) => (
-                  <span key={j} className={s.line}>{line}</span>
-                ))}
-              </p>
-            )}
-            {p.link && <p className={s.tx}>View on Solscan ↗</p>}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
+const LOGO_ROW = Object.values(VENUES);
 
 export function Hero() {
   return (
@@ -63,7 +14,7 @@ export function Hero() {
       <section className={s.hero}>
         <div className={s.text}>
           <h1 className={`${s.h1} ${shared.center}`}>
-            Trade Solana from
+            Trade on Solana from
             <br />
             your X timeline
           </h1>
@@ -78,15 +29,30 @@ export function Hero() {
           </div>
         </div>
         <div className={s.console}>
-          <Thread />
+          <Image
+            src="/app-portfolio.png"
+            alt="bettr portfolio: total balance with a PnL chart, deposit, withdraw, swap and trade-on-X actions, spot positions and recent activity"
+            width={2036}
+            height={1351}
+            sizes="(max-width: 1320px) 80vw, 1050px"
+            loading="eager"
+            className={s.consoleImg}
+          />
         </div>
       </section>
       <div className={s.logos} id="venues">
-        {LOGO_ROW.map((venue) => (
-          <div key={venue.name}>
-            <VenueLink venue={venue} />
-          </div>
-        ))}
+        {/* the row runs twice so the loop is seamless; the copy is hidden from screen readers and tab order */}
+        <div className={s.track}>
+          {[0, 1].map((copy) => (
+            <ul key={copy} className={s.set} aria-hidden={copy === 1 || undefined} inert={copy === 1 || undefined}>
+              {LOGO_ROW.map((venue) => (
+                <li key={venue.name}>
+                  <VenueLink venue={venue} />
+                </li>
+              ))}
+            </ul>
+          ))}
+        </div>
       </div>
     </>
   );

@@ -5,7 +5,7 @@ import shared from "@/styles/shared.module.css";
 import { VenueLink } from "../ui/VenueLink";
 import s from "./Venues.module.css";
 
-const CELLS = [VENUES.jupiter, VENUES.orca, VENUES.phoenix, VENUES.pacifica];
+const CELLS = [VENUES.jupiter, VENUES.orca, VENUES.meteora, VENUES.phoenix];
 
 export function Venues() {
   return (
@@ -15,7 +15,7 @@ export function Venues() {
         <p className={shared.sub}>
           Spot across Jupiter, Meteora, Orca, Raydium and PumpSwap.
           <br />
-          Perps on Phoenix and Pacifica, best price picked.
+          Perps on Phoenix, with TP, SL and trailing stops.
         </p>
         <div className={shared.buttons} style={{ marginTop: 20 }}>
           <a className={shared.pillLight} href={docs("spot")} {...external}>Find out how</a>
