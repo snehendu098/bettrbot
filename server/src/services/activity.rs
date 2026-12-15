@@ -1,4 +1,4 @@
-//! One feed for the app: bot orders (spot, perps, predictions) and wallet transfers.
+//! One feed for the app: bot orders (spot, perps) and wallet transfers.
 
 use std::collections::HashMap;
 
@@ -21,7 +21,6 @@ const LAMPORTS_PER_SOL: f64 = 1e9;
 pub enum Kind {
     Swap,
     Perp,
-    Prediction,
     Send,
     Receive,
 }
@@ -90,20 +89,10 @@ async fn bot_orders(state: &AppState, user_id: Uuid, before: DateTime<Utc>, limi
     )
     .bind(user_id).bind(before).bind(limit)
     .fetch_all(&state.db).await?;
-    let bets: Vec<PredictRow> = sqlx::query_as(
-        "SELECT o.id, o.action::text AS action, o.outcome::text AS outcome, o.usd, m.title,
-                o.signature, o.status::text AS status, o.created_at, p.tweet_id
-         FROM predict_orders o JOIN prediction_markets m ON m.id = o.market_ref
-         LEFT JOIN posts p ON p.id = o.post_id
-         WHERE o.user_id = $1 AND o.created_at < $2 ORDER BY o.created_at DESC LIMIT $3",
-    )
-    .bind(user_id).bind(before).bind(limit)
-    .fetch_all(&state.db).await?;
     Ok(swaps
         .into_iter()
         .map(ActivityItem::from)
         .chain(perps.into_iter().map(ActivityItem::from))
-        .chain(bets.into_iter().map(ActivityItem::from))
         .collect())
 }
 
@@ -242,42 +231,6 @@ impl From<PerpRow> for ActivityItem {
     }
 }
 
-#[derive(FromRow)]
-struct PredictRow {
-    id: Uuid,
-    action: String,
-    outcome: String,
-    usd: Decimal,
-    title: String,
-    signature: Option<String>,
-    status: String,
-    created_at: DateTime<Utc>,
-    tweet_id: Option<String>,
-}
-
-impl From<PredictRow> for ActivityItem {
-    fn from(row: PredictRow) -> Self {
-        let is_buy = row.action == "buy";
-        let summary = if is_buy {
-            format!("Bought {} for ${} on \"{}\"", capitalize(&row.outcome), row.usd.normalize(), row.title)
-        } else {
-            format!("Sold position on \"{}\"", row.title)
-        };
-        Self {
-            id: row.id.to_string(),
-            kind: Kind::Prediction,
-            summary,
-            status: Some(row.status),
-            date: row.created_at,
-            signature: row.signature,
-            tweet_id: row.tweet_id,
-            venue: Some("jupiter_predict".into()),
-            tokens: vec![],
-            value_usd: is_buy.then(|| row.usd.to_f64()).flatten(),
-        }
-    }
-}
-
 fn capitalize(word: &str) -> String {
     let mut chars = word.chars();
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
@@ -318,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn perp_and_prediction_summaries() {
+    fn perp_summary() {
         let perp = PerpRow {
             id: Uuid::nil(),
             venue: "phoenix".into(),
@@ -335,21 +288,6 @@ mod tests {
         let item = ActivityItem::from(perp);
         assert_eq!(item.summary, "Opened SOL long 3x on Phoenix ($20 margin)");
         assert_eq!(item.value_usd, Some(20.0));
-
-        let bet = PredictRow {
-            id: Uuid::nil(),
-            action: "buy".into(),
-            outcome: "no".into(),
-            usd: Decimal::from(5),
-            title: "Fed cut?".into(),
-            signature: Some("s".into()),
-            status: "pending".into(),
-            created_at: at(6),
-            tweet_id: Some("t".into()),
-        };
-        let item = ActivityItem::from(bet);
-        assert_eq!(item.summary, "Bought No for $5 on \"Fed cut?\"");
-        assert_eq!((item.kind, item.status), (Kind::Prediction, Some("pending".into())));
     }
 
     #[test]

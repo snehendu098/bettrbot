@@ -1,6 +1,6 @@
 // Local "≈" estimates for the amount dropdown and the preview card. Rough by design; the server's
 // preview reply is authoritative.
-import type { Market, PerpMarket, Token } from "./types";
+import type { PerpMarket, Token } from "./types";
 
 /** Anything with a price: a search result, or a holding priced against SOL. */
 export type Priced = Pick<Token, "symbol" | "price_usd" | "price_sol">;
@@ -22,8 +22,6 @@ export function usd(n: number): string {
   if (n >= 0.01) return `$${n.toPrecision(3)}`;
   return `$${n.toPrecision(3).replace(/(\.\d*?)0+$/, "$1")}`; // tiny prices: $0.0000018, not $0.00000180
 }
-
-export const cents = (p: number) => `${Math.round(p * 100)}¢`;
 
 /** Text to insert for an amount: floored (never more than held) to `decimals`, no trailing zeros. */
 export function amountText(n: number, decimals = 6): string {
@@ -67,24 +65,4 @@ export function perpLine(e: PerpEstimate, coin: string): string {
   if (e.size !== null) parts.push(`≈ ${qty(e.size)} ${coin}`);
   if (e.liq !== null) parts.push(`liq ≈ ${usd(e.liq)}`);
   return parts.join(" · ");
-}
-
-export const PREDICT_MIN_USD = 5;
-
-/** Prediction: "→ 166 shares @ 6¢ · pays $166 if Yes" (each share pays $1). */
-export function stakeEstimate(amount: number, side: "y" | "n", market: Market | null): string | null {
-  const price = market ? (side === "y" ? market.yes_price : market.no_price) : null;
-  if (!price || price <= 0 || price >= 1) return null;
-  const shares = Math.floor(amount / price);
-  return `→ ${qty(shares)} shares @ ${cents(price)} · pays ${usd(shares)} if ${side === "y" ? "Yes" : "No"}`;
-}
-
-/** "Resolves Dec 31, 2026", or "Resolves in 16d" / "in 5h" when close. */
-export function resolvesLabel(closesAt: string, now = Date.now()): string {
-  const ms = new Date(closesAt).getTime() - now;
-  if (!Number.isFinite(ms)) return "";
-  const days = ms / 86_400_000;
-  if (days < 1) return `Resolves in ${Math.max(1, Math.round(ms / 3_600_000))}h`;
-  if (days < 30) return `Resolves in ${Math.round(days)}d`;
-  return `Resolves ${new Date(closesAt).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}`;
 }

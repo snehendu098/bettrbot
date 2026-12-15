@@ -21,6 +21,10 @@ struct Thresholds {
     min_gt_score: f64,
     allow_authorities: bool,
     allow_launchpad: bool,
+    /// Largest single (unlabelled) holder; `None` = no limit.
+    max_single_holder_pct: Option<f64>,
+    /// Holder count fall over 7 days; `None` = no limit.
+    max_holder_drop_7d_pct: Option<f64>,
 }
 
 impl Preset {
@@ -34,6 +38,8 @@ impl Preset {
                 min_gt_score: 50.0,
                 allow_authorities: false,
                 allow_launchpad: false,
+                max_single_holder_pct: Some(15.0),
+                max_holder_drop_7d_pct: Some(10.0),
             },
             Self::Balanced | Self::Degen => Thresholds {
                 min_liquidity_usd: 20_000,
@@ -42,6 +48,8 @@ impl Preset {
                 min_gt_score: 0.0,
                 allow_authorities: false,
                 allow_launchpad: true,
+                max_single_holder_pct: Some(30.0),
+                max_holder_drop_7d_pct: Some(25.0),
             },
         }
     }
@@ -99,13 +107,26 @@ pub struct Verdict {
 }
 
 /// Judges a token for a newcomer. `pool` is the deepest pool Coingecko knows for it.
+/// Holder and trader analytics from CoinGecko; each `None` when CoinGecko has no data
+/// (tokens older than Sep 2023, beta gaps), and a `None` never blocks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Signals {
+    pub largest_holder_pct: Option<f64>,
+    pub holders_change_7d_pct: Option<f64>,
+    /// Of the top traders by realized PnL, how many hold none any more.
+    pub top_traders_exited: Option<(usize, usize)>,
+}
+
 pub fn evaluate(
     info: &TokenInfo,
     pool: Option<&Pool>,
+    signals: &Signals,
     preset: Preset,
     now: DateTime<Utc>,
 ) -> Verdict {
-    let reasons = findings(info, pool, now, &preset.thresholds());
+    let t = preset.thresholds();
+    let mut reasons = findings(info, pool, now, &t);
+    reasons.extend(signal_findings(signals, &t));
     let is_allowed = preset == Preset::Degen || reasons.is_empty();
     Verdict {
         is_allowed,
@@ -117,6 +138,9 @@ pub fn evaluate(
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Checks {
     pub passed: bool,
+    pub largest_holder_pct: Option<f64>,
+    pub holders_change_7d_pct: Option<f64>,
+    pub top_traders_exited: Option<(usize, usize)>,
     pub reasons: Vec<String>,
     pub liquidity_usd: Option<f64>,
     pub pool_age_days: Option<f64>,
@@ -132,6 +156,7 @@ pub struct Checks {
 pub fn checks(
     info: &TokenInfo,
     pool: Option<&Pool>,
+    signals: &Signals,
     price_usd: Option<f64>,
     verdict: &Verdict,
     now: DateTime<Utc>,
@@ -143,6 +168,9 @@ pub fn checks(
     };
     Checks {
         passed: verdict.reasons.is_empty(),
+        largest_holder_pct: signals.largest_holder_pct,
+        holders_change_7d_pct: signals.holders_change_7d_pct,
+        top_traders_exited: signals.top_traders_exited,
         reasons: verdict.reasons.clone(),
         liquidity_usd: pool.and_then(|p| p.reserve_usd.to_f64()),
         pool_age_days: pool
@@ -192,6 +220,38 @@ fn findings(
         reasons.push(format!("low GeckoTerminal score ({score:.0}/100)"));
     }
     reasons
+}
+
+fn signal_findings(signals: &Signals, t: &Thresholds) -> Vec<String> {
+    let mut reasons = Vec::new();
+    if let Some(pct) = signals.largest_holder_pct.filter(|p| t.max_single_holder_pct.is_some_and(|max| *p > max)) {
+        reasons.push(format!("one wallet holds {pct:.0}% of supply"));
+    }
+    if let Some(change) = signals.holders_change_7d_pct.filter(|c| t.max_holder_drop_7d_pct.is_some_and(|max| -*c > max)) {
+        reasons.push(format!("holders down {:.0}% in 7 days", -change));
+    }
+    reasons
+}
+
+/// Biggest holder that isn't a labelled program/exchange account (pools, burn, CEX wallets).
+/// ponytail: label heuristic; CoinGecko's generic "Wallet N" labels count as people.
+pub fn largest_holder_pct(holders: &[crate::clients::coingecko_onchain::TopHolder]) -> Option<f64> {
+    let is_person = |label: &Option<String>| {
+        label.as_deref().is_none_or(|l| l.strip_prefix("Wallet ").is_some_and(|n| n.chars().all(|c| c.is_ascii_digit())))
+    };
+    holders.iter().filter(|h| is_person(&h.label)).filter_map(|h| h.percentage).reduce(f64::max)
+}
+
+/// Percent change from the first to the last holder count.
+pub fn holders_change_pct(counts: &[u64]) -> Option<f64> {
+    let (first, last) = (*counts.first()? as f64, *counts.last()? as f64);
+    (first > 0.0).then(|| ((last - first) / first * 1000.0).round() / 10.0 + 0.0)
+}
+
+/// (top traders with no balance left, top traders with a known balance).
+pub fn traders_exited(traders: &[crate::clients::coingecko_onchain::TopTrader]) -> Option<(usize, usize)> {
+    let balances: Vec<f64> = traders.iter().filter_map(|t| t.token_balance).collect();
+    (!balances.is_empty()).then(|| (balances.iter().filter(|b| **b < 1e-6).count(), balances.len()))
 }
 
 fn pool_findings(pool: &Pool, now: DateTime<Utc>, t: &Thresholds) -> Vec<String> {
@@ -246,8 +306,8 @@ mod tests {
         let now = Utc::now();
         let info = info("62.5", "yes", 31.0);
         let pool = pool(150_000, 72, now);
-        let verdict = evaluate(&info, Some(&pool), Preset::Balanced, now);
-        let c = checks(&info, Some(&pool), Some(0.0021), &verdict, now);
+        let verdict = evaluate(&info, Some(&pool), &Signals::default(), Preset::Balanced, now);
+        let c = checks(&info, Some(&pool), &Signals::default(), Some(0.0021), &verdict, now);
         assert_eq!(c.liquidity_usd, Some(150_000.0));
         assert_eq!(c.pool_age_days, Some(3.0));
         assert_eq!(c.top10_percent, Some(62.5));
@@ -256,7 +316,7 @@ mod tests {
         assert_eq!(c.coingecko_price_usd, Some(0.0021));
         assert!(!c.passed);
         assert_eq!(c.reasons, verdict.reasons);
-        let none = checks(&info, None, None, &verdict, now);
+        let none = checks(&info, None, &Signals::default(), None, &verdict, now);
         assert_eq!((none.liquidity_usd, none.pool_age_days), (None, None));
     }
 
@@ -279,6 +339,7 @@ mod tests {
         let verdict = evaluate(
             &info("40.36", "no", 54.3),
             Some(&pool(180_000, 24 * 200, now)),
+            &Signals::default(),
             Preset::Strict,
             now,
         );
@@ -297,6 +358,7 @@ mod tests {
         let verdict = evaluate(
             &info("92", "yes", 12.0),
             Some(&pool(8_000, 2, now)),
+            &Signals::default(),
             Preset::Strict,
             now,
         );
@@ -315,6 +377,7 @@ mod tests {
         let verdict = evaluate(
             &info("92", "yes", 12.0),
             Some(&pool(8_000, 2, now)),
+            &Signals::default(),
             Preset::Degen,
             now,
         );
@@ -325,6 +388,24 @@ mod tests {
     #[test]
     fn blocks_tokens_without_pools() {
         let now = Utc::now();
-        assert!(!evaluate(&info("10", "no", 90.0), None, Preset::Balanced, now).is_allowed);
+        assert!(!evaluate(&info("10", "no", 90.0), None, &Signals::default(), Preset::Balanced, now).is_allowed);
+    }
+
+    #[test]
+    fn holder_signals_block_per_preset_and_unknown_never_blocks() {
+        use crate::clients::coingecko_onchain::{TopHolder, TopTrader};
+        let holder = |label: Option<&str>, pct: f64| TopHolder { address: "A".into(), label: label.map(Into::into), percentage: Some(pct) };
+        let holders = [holder(Some("Raydium Authority V4"), 60.0), holder(Some("Wallet 3"), 20.0), holder(None, 12.0)];
+        assert_eq!(largest_holder_pct(&holders), Some(20.0), "program accounts are skipped");
+        assert_eq!(holders_change_pct(&[1000, 950, 800]), Some(-20.0));
+        assert_eq!(holders_change_pct(&[]), None);
+        let trader = |balance: Option<f64>| TopTrader { address: "T".into(), realized_pnl_usd: None, unrealized_pnl_usd: None, token_balance: balance, label: None };
+        assert_eq!(traders_exited(&[trader(Some(0.0)), trader(Some(5.0)), trader(None)]), Some((1, 2)));
+
+        let signals = Signals { largest_holder_pct: Some(20.0), holders_change_7d_pct: Some(-20.0), top_traders_exited: Some((9, 10)) };
+        let t = |p: Preset| signal_findings(&signals, &p.thresholds());
+        assert_eq!(t(Preset::Strict), ["one wallet holds 20% of supply", "holders down 20% in 7 days"]);
+        assert!(t(Preset::Balanced).is_empty(), "20% and -20% are within balanced limits");
+        assert!(signal_findings(&Signals::default(), &Preset::Strict.thresholds()).is_empty());
     }
 }

@@ -3,24 +3,19 @@
 import { type ReactNode, useState } from "react";
 
 import { call, type CallError } from "./api";
-import jupiter from "./assets/jupiter.png";
 import phoenix from "./assets/phoenix.png";
 import {
   amountText,
   buyEstimate,
-  cents,
   perpEstimate,
   perpLine,
-  PREDICT_MIN_USD,
   type Priced,
   qty,
-  resolvesLabel,
   sellEstimate,
-  stakeEstimate,
   usd,
 } from "./estimate";
 import { amountOf, type Command, type Context, LEVERAGES, TEMPLATES } from "./parse";
-import type { Holdings, Market, PerpMarket, Token } from "./types";
+import type { Holdings, PerpMarket, Token } from "./types";
 import { cn } from "./ui/cn";
 import { Badge } from "./ui/components";
 
@@ -40,8 +35,8 @@ export type Item = {
 /** Dropdown header: what's listed, or what to enter next. */
 export function slotLabel(ctx: Exclude<Context, { kind: "hint" }>): string {
   if (ctx.kind === "amount")
-    return { buy: "Enter amount in SOL", sell: `Enter ${ctx.subject.toUpperCase()} to sell`, margin: "Enter margin in USD", stake: "Enter amount in USD" }[ctx.slot];
-  return { template: "commands", token: "tokens", perp: "perp markets", market: "prediction markets", leverage: "Pick leverage" }[ctx.kind];
+    return { buy: "Enter amount in SOL", sell: `Enter ${ctx.subject.toUpperCase()} to sell`, margin: "Enter margin in USD" }[ctx.slot];
+  return { template: "commands", token: "tokens", perp: "perp markets", leverage: "Pick leverage" }[ctx.kind];
 }
 
 const SOL_MINT = "So11111111111111111111111111111111111111112";
@@ -51,7 +46,6 @@ const isSol = (subject: string) => subject === SOL_MINT || ["SOL", "WSOL"].inclu
 // ---- Lookups, cached for the page session (prices come from the earlier search) ----
 
 const tokens = new Map<string, Token | null>(); // by mint, and by symbol → the first match (what the bot trades)
-const markets = new Map<string, Market>();
 let perpLoad: Promise<PerpMarket[] | CallError> | null = null;
 let held: { at: number; p: Promise<Holdings | CallError> } | null = null;
 const HOLDINGS_TTL = 30_000;
@@ -131,8 +125,6 @@ const PerpLogo = ({ coin }: { coin: string }) => (
   </span>
 );
 
-const JupiterLogo = () => <img src={jupiter} alt="Jupiter" title="Jupiter" className="size-8 shrink-0 rounded-full" />;
-
 const muted = (s: string) => <span className="text-[13px] text-muted-foreground">{s}</span>;
 
 // ---- Rows per context ----
@@ -210,34 +202,6 @@ export async function suggest(ctx: Exclude<Context, { kind: "hint" }>): Promise<
       });
     }
 
-    case "market": {
-      const r = await call<Market[]>(`/predict/search?q=${encodeURIComponent(ctx.q)}`);
-      if (!r.ok) return r.error;
-      return (Array.isArray(r.data) ? r.data.slice(0, 8) : []).map((m) => {
-        markets.set(m.code, m);
-        const outcome = m.title.trim() !== m.event_title.trim() ? m.title : null;
-        return {
-          id: m.code,
-          title: m.event_title || m.title,
-          logo: <JupiterLogo />,
-          subtitle: (
-            <span className="flex min-w-0 items-center gap-1.5">
-              {outcome && <span className="truncate font-semibold text-foreground">{outcome}</span>}
-              <Badge className="bg-foreground text-background">{m.code}</Badge>
-              <span className="shrink-0">{resolvesLabel(m.closes_at)}</span>
-            </span>
-          ),
-          right: (
-            <span className="flex shrink-0 gap-2 text-[13px] font-semibold">
-              <span className="text-success">Yes {cents(m.yes_price)}</span>
-              <span className="text-destructive">No {cents(m.no_price)}</span>
-            </span>
-          ),
-          text: `${m.code} `,
-        };
-      });
-    }
-
     case "amount":
       return amountItems(ctx);
   }
@@ -282,20 +246,6 @@ async function amountItems(ctx: Extract<Context, { kind: "amount" }>): Promise<I
     }
     case "margin":
       return amounts(ctx.q, [10, 20, 50, 100], String).map(({ n, text }) => ({ id: `a:${text}`, title: `${usd(n)} margin`, text: `${text} ` }));
-    case "stake": {
-      const market = markets.get(subject) ?? null;
-      return amounts(ctx.q, [5, 10, 25, 50], (n) => `$${n}`).map(({ n, text }) => {
-        const low = n < PREDICT_MIN_USD;
-        return {
-          id: `a:${text}`,
-          title: usd(n),
-          subtitle: low ? `min ${usd(PREDICT_MIN_USD)}` : (stakeEstimate(n, ctx.side ?? "y", market) ?? undefined),
-          disabled: low,
-          tone: low ? ("destructive" as const) : undefined,
-          text: `${text} `,
-        };
-      });
-    }
   }
 }
 
@@ -322,11 +272,6 @@ export async function estimateCommand(cmd: Command): Promise<Estimate | null> {
       const market = typeof list === "string" ? null : (list.find((m) => m.symbol === cmd.coin) ?? null);
       const e = perpEstimate(cmd.margin, cmd.lev, cmd.side, market);
       return { text: `${usd(cmd.margin)} × ${cmd.lev}x · ${perpLine(e, cmd.coin)}`, warn: e.tooSmall ? "Below Phoenix minimum" : undefined };
-    }
-    case "predict": {
-      if (cmd.usd < PREDICT_MIN_USD) return { text: "", warn: `min ${usd(PREDICT_MIN_USD)}` };
-      const e = stakeEstimate(cmd.usd, cmd.side, markets.get(cmd.code) ?? null);
-      return e ? { text: `${usd(cmd.usd)} ${e}` } : null;
     }
     default:
       return null;

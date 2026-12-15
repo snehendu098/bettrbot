@@ -15,7 +15,7 @@ import { shortDate, usd } from "@/lib/format";
 import { rowIn } from "@/lib/motion";
 import { venueOf } from "@/lib/venues";
 
-const TYPE = { swap: "Swap", perp: "Perp", prediction: "Prediction" } as const;
+const TYPE = { swap: "Swap", perp: "Perp" } as const;
 const isTrade = (k: string): k is keyof typeof TYPE => k in TYPE;
 
 export default function Trades() {
@@ -25,7 +25,7 @@ export default function Trades() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Trades" subtitle="Swaps, perps and prediction bets placed from your posts." />
+      <PageHeader title="Trades" subtitle="Swaps and perps placed from your posts." />
       {loading ? (
         <SkeletonRows rows={6} />
       ) : error ? (

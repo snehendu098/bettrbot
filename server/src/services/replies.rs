@@ -2,18 +2,14 @@
 
 use rust_decimal::Decimal;
 
-use crate::services::intent::{Outcome, ParseError, PerpAction, PerpSide, PredictAction, Side};
+use crate::services::intent::{ParseError, PerpAction, PerpSide, Side};
 use crate::services::perps::venues::VenueError;
 use crate::services::perps::{self, PerpError};
-use crate::repo::predict::CachedMarket;
-use crate::services::predict::{self, PredictError};
 use crate::services::spot::{Receipt, SpotError};
 
 const MAX_CHARS: usize = 280;
 const ATTRIBUTION: &str = "Data: CoinGecko";
 const MAX_REASONS: usize = 3;
-const PREDICT_ATTRIBUTION: &str = "Data: Jupiter";
-const MAX_TITLE_CHARS: usize = 120;
 
 pub fn receipt(receipt: &Receipt) -> String {
     let quote = &receipt.quote;
@@ -144,60 +140,15 @@ pub fn perp_error(error: &PerpError) -> String {
     }
 }
 
-pub fn predict_receipt(receipt: &predict::Receipt) -> String {
-    let title = shorten(&receipt.market.title, MAX_TITLE_CHARS);
-    let tx: String = receipt.signature.chars().take(8).collect();
-    let code = &receipt.code;
-    let trade = match receipt.action {
-        PredictAction::Buy { outcome, usd } => {
-            let (label, cents) = outcome_price(&receipt.market, outcome);
-            format!("Bought {label} for ${} on \"{title}\" at {cents:.0}¢ ({code}). Fills shortly.", usd.normalize())
-        }
-        PredictAction::Close => format!("Sold your position on \"{title}\" ({code})."),
-    };
-    format!("{trade} Tx {tx}…\n{PREDICT_ATTRIBUTION}")
-}
-
-/// What a prediction order would do, for dry runs.
-pub fn predict_preview(market: &CachedMarket, code: &str, action: PredictAction) -> String {
-    let title = shorten(&market.title, MAX_TITLE_CHARS);
-    match action {
-        PredictAction::Buy { outcome, usd } => {
-            let (label, cents) = outcome_price(market, outcome);
-            format!("would buy {label} for ${} on \"{title}\" at {cents:.0}¢ ({code})", usd.normalize())
-        }
-        PredictAction::Close => format!("would sell your position on \"{title}\" ({code})"),
-    }
-}
-
-fn outcome_price(market: &CachedMarket, outcome: Outcome) -> (&'static str, f64) {
-    match outcome {
-        Outcome::Yes => ("Yes", market.yes_price * 100.0),
-        Outcome::No => ("No", market.no_price * 100.0),
-    }
-}
-
-pub fn predict_error(error: &PredictError) -> String {
-    match error {
-        PredictError::Account(error) => spot_error(error),
-        PredictError::Internal(_) => "Didn't trade: the market didn't take the order. Try again in a minute.".into(),
-        _ => clip(format!("Didn't trade: {error}.")),
-    }
-}
-
 pub fn invalid_command(error: &ParseError) -> String {
     clip(format!(
         "{error}. Try: s b BONK 0.1 (buy with 0.1 SOL), s s BONK 1000 (sell), \
-         p l SOL 20 3x (long $20 at 3x), p c SOL, m y K7Q2 $5 (bet Yes)"
+         p l SOL 20 3x (long $20 at 3x), p c SOL 50% (close half)"
     ))
 }
 
 fn to_units(raw: Decimal, decimals: u8) -> Decimal {
     (raw / Decimal::from(10u64.pow(decimals.into()))).normalize()
-}
-
-fn shorten(text: &str, max_chars: usize) -> String {
-    clip_to(text.to_owned(), max_chars)
 }
 
 fn clip(text: String) -> String {
@@ -237,68 +188,10 @@ mod tests {
         assert_eq!(clip("x".repeat(400)).chars().count(), MAX_CHARS);
     }
 
-    fn market(title: &str) -> crate::repo::predict::CachedMarket {
-        crate::repo::predict::CachedMarket {
-            id: 1,
-            market_id: "POLY-1".into(),
-            title: title.into(),
-            event_title: "Event".into(),
-            yes_price: 0.38,
-            no_price: 0.63,
-            closes_at: chrono::Utc::now(),
-            is_open: true,
-        }
-    }
-
-    #[test]
-    fn predict_buy_receipt_names_market_price_and_source() {
-        let receipt = crate::services::predict::Receipt {
-            market: market("BTC above $100k Dec 31?"),
-            code: "K7Q2".into(),
-            action: PredictAction::Buy { outcome: Outcome::Yes, usd: Decimal::TEN },
-            orders: 1,
-            signature: "5xKqAbcdefgh".into(),
-        };
-        let text = predict_receipt(&receipt);
-        assert_eq!(
-            text,
-            "Bought Yes for $10 on \"BTC above $100k Dec 31?\" at 38¢ (K7Q2). Fills shortly. Tx 5xKqAbcd…\nData: Jupiter"
-        );
-    }
-
-    #[test]
-    fn predict_close_receipt_and_long_titles_stay_short() {
-        let receipt = crate::services::predict::Receipt {
-            market: market(&"very long market title ".repeat(20)),
-            code: "K7Q2".into(),
-            action: PredictAction::Close,
-            orders: 2,
-            signature: "5xKqAbcdefgh".into(),
-        };
-        let text = predict_receipt(&receipt);
-        assert!(text.starts_with("Sold your position on"));
-        assert!(text.chars().count() <= MAX_CHARS);
-        assert!(text.ends_with("Data: Jupiter"), "{text}");
-        assert!(!text.contains("http"));
-    }
-
     #[test]
     fn dry_run_reply_says_nothing_was_sent() {
-        let text = spot_error(&SpotError::DryRun("would buy Yes for $5 on \"Fed\" at 78¢ (TD14)".into()));
-        assert_eq!(text, "Would buy Yes for $5 on \"Fed\" at 78¢ (TD14).");
-    }
-
-    #[test]
-    fn predict_preview_matches_receipt_wording() {
-        let buy = PredictAction::Buy { outcome: Outcome::No, usd: Decimal::from(5) };
-        assert_eq!(
-            predict_preview(&market("Fed cut?"), "TD14", buy),
-            "would buy No for $5 on \"Fed cut?\" at 63¢ (TD14)"
-        );
-        assert_eq!(
-            predict_preview(&market("Fed cut?"), "TD14", PredictAction::Close),
-            "would sell your position on \"Fed cut?\" (TD14)"
-        );
+        let text = spot_error(&SpotError::DryRun("would buy 27.45 $WIF for 0.05 SOL via Orca".into()));
+        assert_eq!(text, "Would buy 27.45 $WIF for 0.05 SOL via Orca.");
     }
 
     fn perp_receipt_for(action: PerpAction, resting: bool) -> perps::Receipt {

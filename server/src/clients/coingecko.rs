@@ -24,6 +24,7 @@ pub struct PerpTicker {
     /// Coingecko's funding figure for the venue; units are not documented.
     pub funding_rate: Option<f64>,
     pub open_interest: Option<f64>,
+    pub volume_24h: Option<f64>,
 }
 
 /// Pool with the facts our safety checks and routing need.
@@ -297,7 +298,7 @@ impl CoingeckoClient {
         Ok(chart.prices.into_iter().map(|(_, price)| price).collect())
     }
 
-    async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+    pub(super) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let res = self
             .http
             .get(format!("{API_URL}{path}"))

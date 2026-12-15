@@ -611,6 +611,36 @@ fn coin_id(tickers: &[PerpTicker]) -> Option<String> {
     tickers.iter().find_map(|t| t.coin_id.clone())
 }
 
+/// A venue's market stats as CoinGecko reports them.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PerpStats {
+    pub price: Option<Decimal>,
+    pub index: Option<f64>,
+    /// Percent per the venue's funding period (CoinGecko doesn't state the period).
+    pub funding_rate_pct: Option<f64>,
+    pub open_interest_usd: Option<f64>,
+    pub volume_24h_usd: Option<f64>,
+}
+
+/// Funding, open interest and volume for `symbol` on `venue`, cached a minute.
+pub async fn stats(state: &AppState, venue: PerpVenue, symbol: &str) -> anyhow::Result<Option<PerpStats>> {
+    const TTL: std::time::Duration = std::time::Duration::from_secs(60);
+    let (key, state_c, symbol_c) = (format!("perp:stats:{}:{symbol}", venue.coingecko_id()), state.clone(), symbol.to_owned());
+    state
+        .cache
+        .get_or_fetch(&state.redis, &key, TTL, move || async move {
+            let tickers = coin_tickers(&state_c, &symbol_c).await?;
+            Ok(tickers.into_iter().find(|t| t.exchange_id == venue.coingecko_id()).map(|t| PerpStats {
+                price: t.price,
+                index: t.index,
+                funding_rate_pct: t.funding_rate,
+                open_interest_usd: t.open_interest,
+                volume_24h_usd: t.volume_24h,
+            }))
+        })
+        .await
+}
+
 /// The coin's CoinGecko logo; logos barely change, so cached for a week.
 pub async fn coin_image(state: &AppState, symbol: &str) -> Option<String> {
     const TTL: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);

@@ -84,9 +84,6 @@ pub async fn sol_lamports_last_day(db: impl PgExecutor<'_>, user_id: Uuid) -> sq
              -- A filled order stays counted even if marked failed for its fee.
              SELECT sol_lamports, CASE WHEN venue_ref IS NULL THEN status ELSE 'confirmed' END, created_at
              FROM perp_orders WHERE user_id = $1
-             UNION ALL
-             SELECT sol_lamports, CASE WHEN signature IS NULL THEN status ELSE 'confirmed' END, created_at
-             FROM predict_orders WHERE user_id = $1
          ) recent
          WHERE status <> 'failed' AND created_at > now() - interval '24 hours'",
     )
@@ -99,8 +96,7 @@ pub async fn sol_lamports_last_day(db: impl PgExecutor<'_>, user_id: Uuid) -> sq
 pub async fn exists_for_post(db: impl PgExecutor<'_>, post_id: Uuid) -> sqlx::Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM trades WHERE post_id = $1)
-             OR EXISTS (SELECT 1 FROM perp_orders WHERE post_id = $1)
-             OR EXISTS (SELECT 1 FROM predict_orders WHERE post_id = $1)",
+             OR EXISTS (SELECT 1 FROM perp_orders WHERE post_id = $1)",
     )
         .bind(post_id)
         .fetch_one(db)

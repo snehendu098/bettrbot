@@ -3,9 +3,8 @@ use bettr::clients::x::{MENTION_EVENTS, XClient};
 use bettr::config::{Config, required};
 use bettr::repo::{bot_state, users};
 use bettr::services::bot;
-use bettr::services::intent::{self, Intent, PerpIntent, PerpVenue, PredictIntent, SpotIntent};
+use bettr::services::intent::{self, Intent, PerpIntent, PerpVenue, SpotIntent};
 use bettr::services::perps::{self, PerpRequest};
-use bettr::services::predict::{self, PredictRequest};
 use bettr::services::replies;
 use bettr::services::spot::safety::Preset;
 use bettr::services::spot::{self, Quote, SpotError, SpotRequest};
@@ -22,10 +21,8 @@ const USAGE: &str = "usage:
   cli relayer                                               (relayer address and SOL balance)
   cli preview <x_username> \"s b BONK 0.1\"                   (what the bot would reply; never trades)
   cli live-view <x_username>                                (holdings + latest activity JSON, as the app sees them)
-  cli predict-sync                                          (refresh the prediction market cache)
-  cli predict-search \"bitcoin 100k\"                        (cached markets with codes)
-  cli predict-quote <wallet_address> \"m y K7Q2 $5\"          (builds + simulates the order, sends nothing)
-  cli predict-trade <x_username> \"m y K7Q2 $5\"             (real order from the user's wallet)";
+  cli resync-policy <x_username>                            (rewrites the user's Privy policy from their saved rules)
+";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -57,44 +54,6 @@ async fn main() -> Result<()> {
             let state = connect(config).await?;
             let address = state.venues.relayer.address();
             println!("relayer {address}, {} lamports", state.rpc.balance(&address).await?);
-            Ok(())
-        }
-        ["predict-sync"] => {
-            let (seen, closed) = predict::sync::sync_markets(&connect(config).await?).await?;
-            println!("{seen} open markets cached, {closed} closed");
-            Ok(())
-        }
-        ["predict-search", text] => {
-            let state = connect(config).await?;
-            for m in predict::search::search_markets(&state, text).await? {
-                println!("{}  yes {:.2} no {:.2}  {} | {}", m.code, m.yes_price, m.no_price, m.event_title, m.title);
-            }
-            Ok(())
-        }
-        ["predict-quote", address, command] => {
-            let state = connect(config).await?;
-            let owner = desk_model::Pubkey::from_base58(address)?;
-            match predict::dry_run_buy(&state, &parse_predict(command)?, &owner).await {
-                Ok((market, prepared)) => println!(
-                    "ok: {} | order {:?}, tx {} bytes (verified + simulated, not sent)",
-                    market.title,
-                    prepared.order_pubkey,
-                    prepared.tx_b64.len() * 3 / 4
-                ),
-                Err(error) => println!("{error:?}\nreply: {}", replies::predict_error(&error)),
-            }
-            Ok(())
-        }
-        ["predict-trade", username, command] => {
-            let state = connect(config).await?;
-            let user_id = users::find_id_by_x_username(&state.db, username.trim_start_matches('@'))
-                .await?
-                .context("no user with that X username has logged in")?;
-            let request = PredictRequest { user_id, post_id: None, intent: parse_predict(command)?, dry_run: false };
-            match predict::execute(&state, &request).await {
-                Ok(receipt) => println!("reply: {}", replies::predict_receipt(&receipt)),
-                Err(error) => println!("{error:?}\nreply: {}", replies::predict_error(&error)),
-            }
             Ok(())
         }
         ["perp-markets"] => {
@@ -157,16 +116,45 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        ["predict-chart", market_id, interval] => {
-            use desk_model::Venue;
+        ["chart", symbol, interval] => chart(&connect(config).await?, symbol, interval).await,
+        ["wallet", address] => {
             let state = connect(config).await?;
-            let to = chrono::Utc::now().timestamp();
-            let step = bettr::services::perps::candles::interval_secs(interval).context("bad interval")?;
-            let bars = state.predict.candles(market_id, interval, to - 300 * step, to).await?;
-            println!("{} bars, first {:?}, last {:?}", bars.len(), bars.first(), bars.last());
+            let (trades, pnl) = tokio::join!(bettr::services::wallets::trades(&state, address), bettr::services::wallets::pnl(&state, address));
+            let pnl = pnl?;
+            println!("realized {:?} unrealized {:?} tokens {}", pnl.total_realized_pnl_usd, pnl.total_unrealized_pnl_usd, pnl.token_stats.len());
+            for t in trades?.iter().take(8) {
+                println!("{} {:?} {} {:?} ${:?}", t.time, t.side, t.symbol.as_deref().unwrap_or(&t.mint), t.amount, t.usd);
+            }
             Ok(())
         }
-        ["chart", symbol, interval] => chart(&connect(config).await?, symbol, interval).await,
+        ["resync-policy", username] => {
+            let state = connect(config).await?;
+            let name = username.trim_start_matches('@');
+            let user = users::all(&state.db).await?.into_iter().find(|u| u.x_username.eq_ignore_ascii_case(name)).context("no such user")?;
+            let current = bettr::services::rules::get(&state, &user).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            let input = bettr::services::rules::RulesInput {
+                enabled: current.enabled,
+                max_sol_per_trade: current.max_sol_per_trade,
+                max_sol_per_day: current.max_sol_per_day,
+                allowed_mints: current.allowed_mints,
+                preset: current.preset,
+            };
+            let saved = bettr::services::rules::update(&state, &user, input).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            println!("policy {:?} rewritten (cap {} SOL/trade)", saved.privy_policy_id, saved.max_sol_per_trade);
+            Ok(())
+        }
+        ["wallet-json", address] => {
+            let state = connect(config).await?;
+            let (trades, pnl) = tokio::join!(bettr::services::wallets::trades(&state, address), bettr::services::wallets::pnl(&state, address));
+            println!("{}", serde_json::json!({ "trades": trades?, "pnl": pnl? }));
+            Ok(())
+        }
+        ["perp-stats", symbol] => {
+            let state = connect(config).await?;
+            let venue = bettr::services::intent::PerpVenue::Phoenix;
+            println!("{:?}", bettr::services::perps::stats(&state, venue, symbol).await?);
+            Ok(())
+        }
         ["perp-accounts", username] => {
             let state = connect(config).await?;
             let name = username.trim_start_matches('@');
@@ -284,14 +272,6 @@ async fn perp_trade(state: &AppState, username: &str, command: &str) -> Result<(
         Err(error) => println!("{error:?}\nreply: {}", replies::perp_error(&error)),
     }
     Ok(())
-}
-
-fn parse_predict(command: &str) -> Result<PredictIntent> {
-    match intent::parse(command) {
-        Ok(Intent::Predict(intent)) => Ok(intent),
-        Ok(_) => bail!("not a prediction command"),
-        Err(error) => bail!(replies::invalid_command(&error)),
-    }
 }
 
 fn parse_perp(command: &str) -> Result<PerpIntent> {

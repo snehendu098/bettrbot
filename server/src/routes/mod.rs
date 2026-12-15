@@ -6,9 +6,9 @@ mod live;
 mod market;
 mod rpc;
 mod trade;
+mod follows;
 mod perps;
 mod posts;
-mod predict;
 mod webhook;
 
 use axum::Router;
@@ -53,16 +53,19 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/perps/phoenix/confirm", post(perps::confirm))
         .route("/perps/{venue}/candles", get(market::candles))
         .route("/perps/{venue}/stream", get(market::stream))
+        .route("/perps/{venue}/stats", get(market::stats))
         .route("/perps/{venue}/setup", post(perps::setup))
         .route("/perps/{venue}/{direction}", post(perps::move_funds))
-        .route("/predict/search", get(predict::search))
-        .route("/predict/positions", get(predict::positions))
-        .route("/predict/{market_id}/candles", get(predict::candles))
         .route("/posts", get(posts::list))
         .route("/events", get(live::events))
         .route("/swap", post(live::swap))
         .route("/tokens/{mint}/details", get(live::token_details))
         .route("/tokens/{mint}/safety", get(live::token_safety))
+        .route("/tokens/{mint}/top-traders", get(live::top_traders))
+        .route("/wallets/{address}/trades", get(live::wallet_trades))
+        .route("/wallets/{address}/pnl", get(live::wallet_pnl))
+        .route("/follows", get(follows::list).post(follows::add))
+        .route("/follows/{address}", axum::routing::delete(follows::remove))
         .route("/rpc", post(rpc::proxy))
         .route("/preview", post(extension::preview))
         .route("/trade", post(trade::trade))

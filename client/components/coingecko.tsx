@@ -56,11 +56,16 @@ export function GeckoTerminalAttribution({ className }: { className?: string }) 
   );
 }
 
-const Mark = ({ ok }: { ok: boolean }) => (
-  <span aria-hidden className={cn("grid size-4 shrink-0 place-items-center rounded-full", ok ? "bg-gain/15 text-gain" : "bg-destructive/15 text-destructive")}>
-    {ok ? <Check className="size-3" strokeWidth={3} /> : <X className="size-3" strokeWidth={3} />}
-  </span>
-);
+const Mark = ({ ok, info }: { ok: boolean; info?: boolean }) =>
+  info ? (
+    <span aria-hidden className="grid size-4 shrink-0 place-items-center">
+      <span className="size-1.5 rounded-full bg-muted-foreground" />
+    </span>
+  ) : (
+    <span aria-hidden className={cn("grid size-4 shrink-0 place-items-center rounded-full", ok ? "bg-gain/15 text-gain" : "bg-destructive/15 text-destructive")}>
+      {ok ? <Check className="size-3" strokeWidth={3} /> : <X className="size-3" strokeWidth={3} />}
+    </span>
+  );
 
 /** Spot pre-trade screen (same as the extension's): one line when all passed, open when any failed. */
 export function SafetyCheck({ check }: { check: CoinGeckoCheck }) {
@@ -93,7 +98,7 @@ export function SafetyCheck({ check }: { check: CoinGeckoCheck }) {
           {rows.map((r) => (
             <li key={r.key}>
               <span className={cn("flex items-center gap-1.5", !r.ok && "font-medium text-destructive")}>
-                <Mark ok={r.ok} />
+                <Mark ok={r.ok} info={r.info} />
                 {r.label}
                 {r.gt && <img src="/brand/geckoterminal-mark.svg" alt="GeckoTerminal" className="size-3.5" />}
               </span>

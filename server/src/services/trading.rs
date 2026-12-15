@@ -2,9 +2,8 @@ use anyhow::Result;
 
 use crate::bus::{POSTS_STREAM, PostEvent, ui};
 use crate::repo::posts::{self, ClaimedPost, PostStatus};
-use crate::services::intent::{self, Intent, PerpIntent, PredictIntent, SpotIntent};
+use crate::services::intent::{self, Intent, PerpIntent, SpotIntent};
 use crate::services::perps::{self, PerpError, PerpRequest};
-use crate::services::predict::{self, PredictError, PredictRequest};
 use crate::services::spot::{self, SpotError, SpotRequest};
 use crate::services::{bot, replies};
 use crate::state::AppState;
@@ -40,7 +39,6 @@ async fn run(state: &AppState, post: &ClaimedPost) -> Outcome {
     match intent::parse(&post.text) {
         Ok(Intent::Spot(intent)) => run_spot(state, post, intent).await,
         Ok(Intent::Perp(intent)) => run_perp(state, post, intent).await,
-        Ok(Intent::Predict(intent)) => run_predict(state, post, intent).await,
         Err(error) => (
             PostStatus::Rejected,
             Some(error.to_string()),
@@ -85,25 +83,6 @@ async fn run_perp(state: &AppState, post: &ClaimedPost, intent: PerpIntent) -> O
                 _ => PostStatus::Rejected,
             };
             (status, Some(format!("{error:#}")), replies::perp_error(&error))
-        }
-    }
-}
-
-async fn run_predict(state: &AppState, post: &ClaimedPost, intent: PredictIntent) -> Outcome {
-    let request = PredictRequest {
-        user_id: post.user_id,
-        post_id: Some(post.id),
-        intent,
-        dry_run: false,
-    };
-    match predict::execute(state, &request).await {
-        Ok(receipt) => (PostStatus::Executed, None, replies::predict_receipt(&receipt)),
-        Err(error) => {
-            let status = match error {
-                PredictError::Internal(_) | PredictError::Rejected(_) => PostStatus::Failed,
-                _ => PostStatus::Rejected,
-            };
-            (status, Some(format!("{error:#}")), replies::predict_error(&error))
         }
     }
 }

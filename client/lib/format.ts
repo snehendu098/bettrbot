@@ -3,9 +3,11 @@ export const usd = (n: number) =>
 
 export const signedUsd = (n: number) => `${n >= 0 ? "+" : "−"}${usd(Math.abs(n))}`;
 
-export const cents = (p: number) => `${Math.round(p * 100)}¢`;
-/** Chart axis precision: 0.0075 → "0.75¢", 0.455 → "45.5¢". */
-export const centsFine = (p: number) => `${Number((p * 100).toFixed(2))}¢`;
+/** "3m", "5h", "2d" ago from an ISO time. */
+export const ago = (iso: string, now = Date.now()) => {
+  const s = Math.max(0, (now - new Date(iso).getTime()) / 1000);
+  return s < 3600 ? `${Math.max(1, Math.floor(s / 60))}m` : s < 86_400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86_400)}d`;
+};
 
 export const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 

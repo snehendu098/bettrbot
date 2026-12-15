@@ -15,9 +15,6 @@ export type Timeframe = (typeof INTERVALS)[number]["timeframe"];
 
 export const intervalOf = (timeframe: string) => INTERVALS.find((i) => i.timeframe === timeframe);
 
-/** A No-outcome bar from a Yes-price bar: 1 − price, so high and low swap. */
-export const noBar = (c: Candle): Candle => ({ ...c, open: 1 - c.open, high: 1 - c.low, low: 1 - c.high, close: 1 - c.close });
-
 export const toBar = (c: Candle): OHLCV => ({ time: c.time * 1000, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume });
 
 /**

@@ -147,3 +147,45 @@
     color-scheme: dark;
   }
 }
+
+/* Phone layout for <Table>: each row becomes a card. The first cell (name) spans the card; the
+   rest sit in two columns under their header label (set per table in components/ui/table.tsx). */
+@media (max-width: 640px) {
+  .table-cards,
+  .table-cards tbody {
+    display: block;
+  }
+  .table-cards thead {
+    display: none;
+  }
+  .table-cards tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.625rem 0.75rem;
+    margin-bottom: 0.5rem;
+    padding: 0.875rem;
+    border-radius: 1rem;
+    background: color-mix(in oklab, var(--muted) 55%, transparent);
+  }
+  .table-cards tbody tr:hover,
+  .table-cards tbody tr:focus-visible {
+    background: var(--muted);
+  }
+  .table-cards tbody td {
+    display: block;
+    min-width: 0;
+    padding: 0 !important;
+    text-align: left !important;
+    background: transparent !important;
+    border-radius: 0 !important;
+  }
+  .table-cards tbody td:first-child {
+    grid-column: 1 / -1;
+  }
+  .table-cards tbody td::before {
+    display: block;
+    margin-bottom: 0.125rem;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+  }
+}

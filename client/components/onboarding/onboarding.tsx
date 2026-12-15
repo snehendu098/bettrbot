@@ -606,7 +606,7 @@ function FundStep({ state }: { state: OnboardingState }) {
         )}
       </div>
       <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-        Spot ~0.03 SOL · Predictions $5+ USDC · Perps $10+ USDC. Most start with 0.1 SOL and $20 USDC.
+        Spot ~0.03 SOL · Perps $10+ USDC. Most start with 0.1 SOL and $20 USDC.
       </p>
 
       {/* Same action either way: funded continues, unfunded skips (remembered so it won't nag). */}
@@ -624,7 +624,6 @@ function DoneStep({ onDone }: { onDone: () => void }) {
       <div className="flex flex-col items-center gap-2">
         <Cmd>@{BOT_USERNAME} s b BONK 0.1</Cmd>
         <Cmd>@{BOT_USERNAME} p l SOL $10 5x</Cmd>
-        <Cmd>@{BOT_USERNAME} m y K7Q2 $5</Cmd>
       </div>
       <Button className={cn(btn, "mt-6")} onClick={onDone}>
         Open dashboard

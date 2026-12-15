@@ -36,11 +36,16 @@ export function CoinGeckoAttribution({ variant = "full", label = "Data provided 
   );
 }
 
-const Check = ({ ok }: { ok: boolean }) => (
-  <span aria-hidden className={cn("grid size-4 shrink-0 place-items-center rounded-full text-[10px] font-bold", ok ? "bg-success/15 text-success" : "bg-destructive/15 text-destructive")}>
-    {ok ? "✓" : "✕"}
-  </span>
-);
+const Check = ({ ok, info }: { ok: boolean; info?: boolean }) =>
+  info ? (
+    <span aria-hidden className="grid size-4 shrink-0 place-items-center">
+      <span className="size-1.5 rounded-full bg-muted-foreground" />
+    </span>
+  ) : (
+    <span aria-hidden className={cn("grid size-4 shrink-0 place-items-center rounded-full text-[10px] font-bold", ok ? "bg-success/15 text-success" : "bg-destructive/15 text-destructive")}>
+      {ok ? "✓" : "✕"}
+    </span>
+  );
 
 /** The spot pre-trade screen: collapsed to one line when everything passed, open when anything failed. */
 export function SafetyCheck({ check }: { check: CoinGeckoCheck }) {
@@ -73,7 +78,7 @@ export function SafetyCheck({ check }: { check: CoinGeckoCheck }) {
           {rows.map((r) => (
             <li key={r.key}>
               <span className={cn("flex items-center gap-1.5", !r.ok && "font-semibold text-destructive")}>
-                <Check ok={r.ok} />
+                <Check ok={r.ok} info={r.info} />
                 {r.label}
                 {r.gt && (
                   <a href={GT_URL} target="_blank" rel="noreferrer" className="pointer-events-auto" title="On-chain data: GeckoTerminal">

@@ -205,29 +205,6 @@ impl PrivyClient {
             .context("rpc response without transaction hash")
     }
 
-    /// Signs (doesn't send) a Solana tx under the wallet's policy; returns the signed tx, base64.
-    /// For txs another party submits, e.g. Jupiter Predict's `/execute`.
-    pub async fn sign_solana(&self, wallet_id: &str, transaction_base64: &str) -> Result<String> {
-        let path = format!("wallets/{wallet_id}/rpc");
-        let body = json!({
-            "method": "signTransaction",
-            "params": { "transaction": transaction_base64, "encoding": "base64" },
-        });
-        let signature =
-            self.authorization_signature("POST", &format!("{API_URL}/{path}"), &body)?;
-        let res = self
-            .request(Method::POST, &path)
-            .header("privy-authorization-signature", signature)
-            .json(&body)
-            .send()
-            .await?;
-        let response: Value = parse(res).await?;
-        response["data"]["signed_transaction"]
-            .as_str()
-            .map(str::to_owned)
-            .context("rpc response without signed_transaction")
-    }
-
     fn authorization_signature(&self, method: &str, url: &str, body: &Value) -> Result<String> {
         let signer = self
             .signer

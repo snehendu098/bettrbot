@@ -6,7 +6,6 @@ use uuid::Uuid;
 
 use crate::services::intent::{self, Intent};
 use crate::services::perps::{self, PerpError, PerpRequest};
-use crate::services::predict::{self, PredictError, PredictRequest};
 use crate::services::replies;
 use crate::services::spot::{self, SpotError, SpotRequest};
 use crate::state::AppState;
@@ -29,7 +28,6 @@ pub enum Status {
 pub enum Product {
     Spot,
     Perp,
-    Prediction,
 }
 
 #[derive(Debug, Serialize)]
@@ -89,13 +87,6 @@ async fn run(state: &AppState, user_id: Uuid, text: &str, dry_run: bool) -> Prev
                 Err(error) => (perp_status(&error), Product::Perp, replies::perp_error(&error)),
             }
         }
-        Intent::Predict(intent) => {
-            let request = PredictRequest { user_id, post_id: None, intent, dry_run };
-            match predict::execute(state, &request).await {
-                Ok(receipt) => (Status::Ok, Product::Prediction, replies::predict_receipt(&receipt)),
-                Err(error) => (predict_status(&error), Product::Prediction, replies::predict_error(&error)),
-            }
-        }
     };
     Preview { status, product: Some(product), reply, coingecko }
 }
@@ -116,13 +107,6 @@ fn perp_status(error: &PerpError) -> Status {
     }
 }
 
-fn predict_status(error: &PredictError) -> Status {
-    match error {
-        PredictError::Account(error) => spot_status(error),
-        _ => Status::Blocked,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,22 +116,17 @@ mod tests {
         assert_eq!(spot_status(&SpotError::DryRun("would buy".into())), Status::Ok);
         let perp = PerpError::Account(SpotError::DryRun("would open".into()));
         assert_eq!(perp_status(&perp), Status::Ok);
-        let bet = PredictError::Account(SpotError::DryRun("would bet".into()));
-        assert_eq!(predict_status(&bet), Status::Ok);
     }
 
     #[test]
     fn missing_setup_is_not_a_block() {
         assert_eq!(spot_status(&SpotError::NotSetUp("trading is turned off in the app")), Status::NotSetUp);
         assert_eq!(perp_status(&PerpError::NoVenue), Status::NotSetUp);
-        let bet = PredictError::Account(SpotError::NotSetUp("x"));
-        assert_eq!(predict_status(&bet), Status::NotSetUp);
     }
 
     #[test]
     fn everything_else_blocks() {
         assert_eq!(spot_status(&SpotError::NoRoute), Status::Blocked);
         assert_eq!(perp_status(&PerpError::TooSmall), Status::Blocked);
-        assert_eq!(predict_status(&PredictError::BelowMinimum), Status::Blocked);
     }
 }

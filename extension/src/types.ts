@@ -1,4 +1,3 @@
-export type Market = { code: string; title: string; event_title: string; yes_price: number; no_price: number; closes_at: string };
 export type Token = {
   symbol: string;
   name: string | null;
@@ -15,7 +14,6 @@ export type Holdings = {
   total_usd: number;
   /** null when Phoenix couldn't be read right now. */
   perps_collateral_usd: number | null;
-  predictions_usd: number | null;
   tokens: Holding[];
 };
 /** Spot pre-trade screen from CoinGecko/GeckoTerminal data; null for other products. Numbers may be null. */
@@ -32,10 +30,15 @@ export type CoinGeckoCheck = {
   coingecko_price_usd: number | null;
   /** Not sent today (dry run has no route); row shows when present. */
   price_deviation_percent?: number | null;
+  /** Smart-money signals (null when CoinGecko has no data). */
+  largest_holder_pct?: number | null;
+  holders_change_7d_pct?: number | null;
+  /** [top traders who sold out, of how many]. */
+  top_traders_exited?: [number, number] | null;
 };
 export type Preview = {
   status: "ok" | "blocked" | "invalid" | "not_set_up";
-  product: "spot" | "perp" | "prediction" | null;
+  product: "spot" | "perp" | null;
   reply: string;
   coingecko?: CoinGeckoCheck | null;
 };

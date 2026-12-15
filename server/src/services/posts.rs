@@ -81,9 +81,6 @@ async fn orders_for(state: &AppState, post_ids: &[Uuid]) -> sqlx::Result<Vec<Pos
              UNION ALL
              SELECT post_id, 'perp', status::text, venue_ref, venue::text, fee_lamports
              FROM perp_orders WHERE post_id = ANY($1)
-             UNION ALL
-             SELECT post_id, 'prediction', status::text, signature, 'jupiter_predict', fee_lamports
-             FROM predict_orders WHERE post_id = ANY($1)
          ) orders",
     )
     .bind(post_ids)

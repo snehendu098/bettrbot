@@ -61,3 +61,21 @@ test("real server shape: no deviation field, null honeypot → rows hidden", () 
   const { rows } = safetyRows(rest);
   expect(rows.map((r) => r.key)).toEqual(["liquidity", "age", "top10", "gt", "mint", "freeze"]);
 });
+
+test("smart-money rows: largest holder and 7d holders fail by reason; sold-out is info only", () => {
+  const { rows, other } = safetyRows({
+    ...base,
+    passed: false,
+    reasons: ["one wallet holds 18% of supply", "holders down 12% in 7 days"],
+    largest_holder_pct: 17.6,
+    holders_change_7d_pct: -12.4,
+    top_traders_exited: [2, 10],
+  });
+  const by = (k: string) => rows.find((r) => r.key === k)!;
+  expect([by("largest").label, by("largest").ok]).toEqual(["Largest holder 17.6%", false]);
+  expect([by("holders7d").label, by("holders7d").ok]).toEqual(["Holders 7d −12%", false]);
+  expect([by("traders").label, by("traders").info]).toEqual(["Top traders sold out 2/10", true]);
+  expect(other).toEqual([]);
+  // Older servers / no data: rows hidden.
+  expect(safetyRows(base).rows.some((r) => ["largest", "holders7d", "traders"].includes(r.key))).toBe(false);
+});

@@ -5,7 +5,7 @@
 ```
 @bettrbot0 s b BONK 0.1        buy BONK with 0.1 SOL
 @bettrbot0 p l SOL $10 5x      long SOL, $10 margin, 5x
-@bettrbot0 m y K7Q2 $5         $5 on Yes in prediction market K7Q2
+@bettrbot0 p c SOL 50%        close half the SOL position
 ```
 
 Built for **Long Tail: a CoinGecko API hackathon on Solana** (Superteam × CoinGecko), **Trading & Financial Markets** track. Built from scratch during the hackathon: the first commit is from 14 Dec. Every trade goes through CoinGecko data before anything is signed. That covers the long tail of fresh Solana memecoins as well as majors and perps.
@@ -32,15 +32,14 @@ bettr closes that gap. The post *is* the order. A safety layer built on CoinGeck
 
 | | Command | Venues |
 |---|---|---|
-| **Spot** | `s b <token> <sol>` buy · `s s <token> <qty>` sell | Best route across Jupiter, Meteora, Orca, Raydium, PumpSwap |
-| **Perps** | `p l\|s <coin> $<margin> <lev>x [pac\|phx]` open · `p c <coin>` close | Phoenix, Pacifica (best price picked automatically) |
-| **Predictions** | `m y\|n <code> $<usd>` buy · `m c <code>` close | Jupiter prediction markets |
-| **Copy** | Reply to any bettr trade with the same command, or one click in the extension | — |
+| **Spot** | `s b <token> <sol>` buy · `s s <token> <qty>\|<n>%` sell | Best route across Jupiter, Meteora, Orca, Raydium, PumpSwap |
+| **Perps** | `p l\|s <coin> $<margin> <lev>x [lim<price>] [tp<price>] [sl<price>] [pac\|phx]` open · `p c <coin> [<n>%]` close · `p x <coin>` cancel orders · `p t <coin> tp<price> sl<price>` set TP/SL | Phoenix, Pacifica (best price picked automatically) |
+| **Copy** | Reply to any bettr trade with the same command, one click in the extension, or follow any wallet in the web app and copy its swaps | — |
 
 - **Self custody.** Each user gets their own embedded Solana wallet (Privy). The bot signs only through a scoped key-quorum signer, and only within the user's rules.
 - **Spending limits.** Caps per trade and per day, in SOL.
 - **Safety presets.** `strict` / `balanced` / `degen` set the token checks, slippage, max leverage and liquidation buffer in one choice.
-- **Web app.** Sign in with X, set limits, fund the wallet, and track your portfolio, trades, positions and every bot invocation.
+- **Web app.** Sign in with X, set limits, fund the wallet, and track your portfolio, cost-basis PnL, trades, positions and every bot invocation. Follow any wallet, see its swaps and PnL, and copy them.
 - **Browser extension for X.** Builds commands inline in the composer, autocompletes tokens and estimates the trade. It also adds a one-click "copy this trade" on bettr posts.
 
 ## Screenshots
@@ -66,13 +65,16 @@ CoinGecko is the data layer for every decision bettr makes. All calls go through
 |---|---|---|
 | Resolve `$TICKER` to a mint, preferring the real listed token over copycats | `/onchain/search/pools` | [`services/spot/mod.rs`](server/src/services/spot/mod.rs), [`routes/extension.rs`](server/src/routes/extension.rs) |
 | Rug checks: honeypot flag, mint/freeze authority, launchpad status, top-10 holder share, GeckoTerminal score | `/onchain/networks/solana/tokens/{mint}/info` | [`services/spot/safety.rs`](server/src/services/spot/safety.rs) |
+| Smart-money checks: largest single holder, 7-day holder trend, top traders who sold out | `/onchain/networks/solana/tokens/{mint}/top_holders`, `/holders_chart`, `/top_traders` | [`services/spot/safety.rs`](server/src/services/spot/safety.rs), [`clients/coingecko_onchain.rs`](server/src/clients/coingecko_onchain.rs) |
 | Liquidity and pool age; the deepest pool seeds routing | `/onchain/networks/solana/tokens/{mint}/pools` | [`services/spot/safety.rs`](server/src/services/spot/safety.rs), [`services/spot/routing.rs`](server/src/services/spot/routing.rs) |
 | Fair price: reject a fill that strays too far from CoinGecko's price | `/onchain/simple/networks/solana/token_price/{mint}` | [`services/spot/routing.rs`](server/src/services/spot/routing.rs) |
 | Portfolio and extension quotes, names, logos, in batches | `/onchain/simple/.../token_price`, `/onchain/networks/solana/tokens/multi/{mints}` | [`services/holdings.rs`](server/src/services/holdings.rs), [`routes/extension.rs`](server/src/routes/extension.rs) |
-| Perp venue tickers, to map a symbol to markets on Phoenix and Pacifica | `/derivatives` (perp tickers) | [`services/perps/mod.rs`](server/src/services/perps/mod.rs) |
+| Perp venue tickers, to map a symbol to markets on Phoenix and Pacifica; funding, open interest and 24h volume in the perp panel | `/derivatives` (perp tickers) | [`services/perps/mod.rs`](server/src/services/perps/mod.rs), [`routes/market.rs`](server/src/routes/market.rs) |
 | Mark-price sanity: the venue price must sit close to CoinGecko's | `/simple/price` | [`services/perps/risk.rs`](server/src/services/perps/risk.rs) |
 | Volatility: the liquidation distance must cover N typical daily moves | `/coins/{id}/market_chart` (daily closes) | [`services/perps/risk.rs`](server/src/services/perps/risk.rs) |
-| SOL/USD for fees, USD margins and portfolio value | `/simple/price` | [`services/fees.rs`](server/src/services/fees.rs), [`services/predict`](server/src/services/predict), [`services/holdings.rs`](server/src/services/holdings.rs) |
+| SOL/USD for fees, USD margins and portfolio value | `/simple/price` | [`services/fees.rs`](server/src/services/fees.rs), [`services/holdings.rs`](server/src/services/holdings.rs) |
+| Cost-basis PnL per token (realized and unrealized) for your wallet and any wallet you follow | `/onchain/wallets/{address}/pnl` | [`services/holdings.rs`](server/src/services/holdings.rs), [`services/wallets.rs`](server/src/services/wallets.rs) |
+| A wallet's latest swaps, to follow and copy them | `/onchain/networks/solana/wallets/{address}/trades` | [`services/wallets.rs`](server/src/services/wallets.rs) |
 
 ### Safety presets
 
@@ -81,6 +83,8 @@ CoinGecko is the data layer for every decision bettr makes. All calls go through
 | Min pool liquidity | $100k | $20k | warn only |
 | Min pool age | 7 days | 1 day | warn only |
 | Max top-10 holder share | 50% | 80% | warn only |
+| Max single-wallet share (excludes pools and exchanges) | 15% | 30% | warn only |
+| Max holder-count drop over 7 days | 10% | 25% | warn only |
 | Mint / freeze authority | blocked | blocked | warn only |
 | Launchpad bonding curve | blocked | allowed | allowed |
 | Min GeckoTerminal score | 50 | — | — |
@@ -97,7 +101,6 @@ A blocked trade never reaches the signer. Instead the bot replies in plain Engli
 - **Scoped signing.** The bot never holds user keys. It signs through a Privy key-quorum signer that the user adds during onboarding, and only for trades within that user's limits.
 - **Spot swaps.** Swaps are built and sent as Solana transactions. Routes are quoted across Jupiter, Meteora, Orca, Raydium and PumpSwap, starting from the deepest pool CoinGecko reports ([`server/src/services/spot/`](server/src/services/spot/)).
 - **Perps.** Orders go to Phoenix (onchain, through a per-user delegate key and a fee relayer) and Pacifica ([`server/src/services/perps/`](server/src/services/perps/), [`server/crates/`](server/crates/)).
-- **Predictions.** Positions on Jupiter prediction markets, with automatic claiming of winnings ([`server/src/services/predict/`](server/src/services/predict/)).
 - **Fees and funding.** A flat per-trade SOL fee goes to a treasury. In the web app, deposits and withdrawals are SOL and SPL token transfers built with `@solana/kit`.
 - **Portfolio.** Balances and token accounts come from Solana RPC (Helius) and are priced with CoinGecko.
 
@@ -128,7 +131,7 @@ flowchart TD
 
 | Path | What |
 |---|---|
-| [`server/`](server/) | Rust workspace. Binaries are `api` (HTTP + X webhook), `trader` (executes trades from the queue) and `cli` (ops and dry runs). Venue crates live in [`server/crates/`](server/crates/) (Phoenix, Pacifica, Jupiter Predict). |
+| [`server/`](server/) | Rust workspace. Binaries are `api` (HTTP + X webhook), `trader` (executes trades from the queue) and `cli` (ops and dry runs). Venue crates live in [`server/crates/`](server/crates/) (Phoenix, Pacifica). |
 | [`client/`](client/) | Next.js 16 web app: X sign-in through Privy, onboarding (rules, signer, funding), portfolio, trades, history and invocations. |
 | [`extension/`](extension/) | Chrome extension (Bun + React): command composer, token autocomplete and copy-trade on X. |
 | [`docker-compose.yml`](docker-compose.yml) | Postgres 17 and Redis 8 for local development. |
@@ -182,7 +185,7 @@ The CLI runs the same pipeline (parsing, CoinGecko safety, routing) without post
 cargo run --bin cli -- spot-quote "s b BONK 0.01" strict      # safety verdict + best route, sends nothing
 cargo run --bin cli -- perp-quote "p l SOL 20 3x" balanced    # venue pick, leverage and volatility checks
 cargo run --bin cli -- preview <x_username> "s b BONK 0.1"    # the exact reply the bot would post
-cargo run --bin cli -- predict-search "bitcoin 100k"          # prediction markets with their short codes
+cargo run --bin cli -- wallet <address>                       # any wallet's CoinGecko PnL and latest swaps
 ```
 
 ## Tests

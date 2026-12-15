@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { amountText, buyEstimate, perpEstimate, perpLine, qty, resolvesLabel, sellEstimate, stakeEstimate, usd } from "./estimate";
+import { amountText, buyEstimate, perpEstimate, perpLine, qty, sellEstimate, usd } from "./estimate";
 
 const bonk = { symbol: "BONK", name: "Bonk", mint: "m", image: null, liquidity_usd: 1, price_usd: 0.0000058, price_sol: 0.0000000833 };
 
@@ -32,14 +32,4 @@ test("perp estimate: notional, size, liquidation, minimum", () => {
   expect(perpLine(long, "SOL")).toBe("$60 position · ≈ 0.429 SOL · liq ≈ $93.33");
   expect(perpEstimate(1, 2, "l", sol).tooSmall).toBe(true);
   expect(perpEstimate(20, 3, "l", null)).toEqual({ position: 60, size: null, liq: null, tooSmall: false });
-});
-
-test("prediction estimate and resolve label", () => {
-  const m = { code: "EFK0", title: "↑ 60,000", event_title: "BTC", yes_price: 0.06, no_price: 0.95, closes_at: "2026-12-31T00:00:00Z" };
-  expect(stakeEstimate(10, "y", m)).toBe("→ 166 shares @ 6¢ · pays $166 if Yes");
-  expect(stakeEstimate(10, "n", { ...m, no_price: 1 })).toBeNull();
-  const now = Date.parse("2026-12-15T00:00:00Z");
-  expect(resolvesLabel("2026-12-31T00:00:00Z", now)).toBe("Resolves in 16d");
-  expect(resolvesLabel("2026-12-15T05:00:00Z", now)).toBe("Resolves in 5h");
-  expect(resolvesLabel("2027-06-30T00:00:00Z", now)).toBe("Resolves Jun 30, 2027");
 });

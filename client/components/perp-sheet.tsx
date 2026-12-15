@@ -7,6 +7,7 @@ import { useMemo, useRef, useState } from "react";
 import { cn } from "cn";
 
 import { AssetAvatar } from "@/components/asset-avatar";
+import { CoinGeckoAttribution } from "@/components/coingecko";
 import { CandleChart, type LimitPick } from "@/components/chart/candle-chart";
 import { orderLines, restingLimits, tpsl } from "@/components/chart/order-lines";
 import { perpSource } from "@/components/chart/sources";
@@ -15,8 +16,9 @@ import { Button } from "@/components/ui/button";
 import { NumberField } from "@/components/ui/number-field";
 import { Segmented } from "@/components/ui/segmented";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { useApi } from "@/hooks/use-api";
 import { usePhone } from "@/hooks/use-phone";
-import type { PerpAccount, PerpVenue } from "@/lib/api";
+import { api, type PerpAccount, type PerpVenue } from "@/lib/api";
 import { num, perpCancel, perpClose, perpOpen, perpTpsl, positive } from "@/lib/commands";
 import { signedUsd, usd } from "@/lib/format";
 import { venueOf } from "@/lib/venues";
@@ -88,6 +90,8 @@ function Body({ target, account, onTrade }: { target: PerpSheetTarget; account?:
         )}
         <span className="text-xs text-muted-foreground">mark{liveMark !== undefined && " · live"}</span>
       </div>
+
+      <MarketStats venue={venue} symbol={symbol} />
 
       {position && (
         <dl className="grid grid-cols-3 gap-2 text-sm">
@@ -247,5 +251,32 @@ function OrderForm({ symbol, mark, pick, onTrade }: { symbol: string; mark?: num
         {side === "long" ? "Long" : "Short"} {symbol}
       </Button>
     </section>
+  );
+}
+
+const compactUsd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 });
+
+/** Funding, open interest and 24h volume from CoinGecko's derivatives tickers. Hidden when it has none (404). */
+function MarketStats({ venue, symbol }: { venue: PerpVenue; symbol: string }) {
+  const { data, loading } = useApi(`perp-stats:${venue}:${symbol}`, (t) => api.perpStats(t, venue, symbol));
+  if (!loading && !data) return null;
+  const tiles: [string, React.ReactNode][] = [
+    // The funding period isn't stated by CoinGecko, so no "/8h".
+    ["Funding", data?.funding_rate_pct != null && `${data.funding_rate_pct.toFixed(4)}%`],
+    ["Open interest", data?.open_interest_usd != null && compactUsd(data.open_interest_usd)],
+    ["24h volume", data?.volume_24h_usd != null && compactUsd(data.volume_24h_usd)],
+  ];
+  return (
+    <div className="-mt-2 flex flex-col gap-1.5">
+      <dl className="grid grid-cols-3 gap-2 text-sm">
+        {tiles.map(([label, value]) => (
+          <div key={label} className="rounded-xl bg-muted/60 px-3 py-2">
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="mt-0.5 font-medium tabular-nums">{loading ? <span className="block h-5 w-14 animate-pulse rounded bg-muted" /> : value || "—"}</dd>
+          </div>
+        ))}
+      </dl>
+      <CoinGeckoAttribution variant="compact" label="Data:" className="self-end" />
+    </div>
   );
 }

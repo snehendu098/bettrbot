@@ -1,6 +1,7 @@
 "use client";
 
 import { useLogout, usePrivy } from "@privy-io/react-auth";
+import { UserSearch } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -19,6 +20,8 @@ const NAV = [
   { href: "/trades", label: "Trades" },
   { href: "/invocations", label: "Invocations" },
   { href: "/history", label: "History" },
+  { href: "/following", label: "Following" },
+  { href: "/wallets", label: "Wallets" },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -66,7 +69,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </li>
             ))}
           </ul>
-          <div className="ml-auto md:ml-0">
+          <div className="ml-auto flex items-center gap-1 md:ml-0">
+            {/* Wallet lookup shortcut; the only way there on phones (the page links are desktop-only). */}
+            <Link
+              href="/wallets"
+              aria-label="Look up a wallet"
+              title="Look up a wallet"
+              className="grid size-10 place-items-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 md:hidden"
+            >
+              <UserSearch className="size-5" />
+            </Link>
             <AccountMenu
               username={user?.twitter?.username ?? account?.x_username ?? "account"}
               avatar={user?.twitter?.profilePictureUrl}

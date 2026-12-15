@@ -32,17 +32,6 @@ test("perps: coin, margin hint, leverage", () => {
   expect(ctx("@bettrbot0 p l SOL 10 5")).toMatchObject({ kind: "leverage", q: "5", start: 22 });
 });
 
-test("predictions: multi-word search, then amount hint", () => {
-  const t = "@bettrbot0 m y bitcoin 100k";
-  expect(ctx(t)).toEqual({ kind: "market", q: "bitcoin 100k", start: 15, end: t.length });
-  expect(ctx("@bettrbot0 m y K7Q2 ")).toMatchObject({ kind: "amount", slot: "stake", subject: "K7Q2", side: "y" });
-  expect(ctx("@bettrbot0 m n k7q2 $5")).toMatchObject({ kind: "amount", slot: "stake", side: "n", q: "$5" });
-  expect(ctx("@bettrbot0 m y K7Q2 $5 ")).toBeNull();
-  expect(ctx("@bettrbot0 m c K7Q2")).toBeNull();
-  expect(ctx("@bettrbot0 m c K7Q2 ")).toBeNull();
-  expect(ctx("@bettrbot0 m c K7Q2 1")).toMatchObject({ kind: "hint", text: expect.stringContaining("no amount") });
-});
-
 test("isComplete matches full command shapes only", () => {
   for (const ok of [
     "@bettrbot0 s b BONK 0.1",
@@ -50,19 +39,15 @@ test("isComplete matches full command shapes only", () => {
     "@bettrbot0 p l SOL 10 5x",
     "@bettrbot0 p s btc $25 3x phx",
     "@bettrbot0 p c SOL pac",
-    "@bettrbot0 m y K7Q2 $5",
-    "@bettrbot0 m c K7Q2",
   ])
     expect(isComplete(ok)).toBe(true);
-  for (const bad of ["@bettrbot0 s b BONK", "@bettrbot0 p l SOL 10", "@bettrbot0 m y K7Q2", "s b BONK 0.1", "@bettrbot0 x"])
+  for (const bad of ["@bettrbot0 s b BONK", "@bettrbot0 p l SOL 10", "s b BONK 0.1", "@bettrbot0 x"])
     expect(isComplete(bad)).toBe(false);
 });
 
 test("parseCommand reads values", () => {
   expect(parseCommand("@bettrbot0 s b $BONK 0.1")).toEqual({ kind: "spot", verb: "b", subject: "BONK", amount: 0.1 });
   expect(parseCommand("@bettrbot0 p s btc $25 3x phx")).toEqual({ kind: "perp", side: "s", coin: "BTC", margin: 25, lev: 3 });
-  expect(parseCommand("@bettrbot0 m y k7q2 $5")).toEqual({ kind: "predict", side: "y", code: "K7Q2", usd: 5 });
-  expect(parseCommand("@bettrbot0 m c K7Q2 1")).toBeNull();
   expect(amountOf("$12.5")).toBe(12.5);
   expect(amountOf("0")).toBeNull();
   expect(amountOf("abc")).toBeNull();

@@ -157,6 +157,51 @@ pub async fn token_safety(
         .ok_or(AppError::NotFound("token"))
 }
 
+fn solana_address(address: &str) -> AppResult<()> {
+    crate::services::rules::is_solana_address(address)
+        .then_some(())
+        .ok_or_else(|| AppError::BadRequest("not a Solana address".into()))
+}
+
+/// `GET /wallets/{address}/trades`: any wallet's latest swaps, to follow and copy.
+pub async fn wallet_trades(
+    State(state): State<AppState>,
+    caller: Caller,
+    axum::extract::Path(address): axum::extract::Path<String>,
+) -> AppResult<Json<Vec<crate::services::wallets::TradeView>>> {
+    caller.registered()?;
+    solana_address(&address)?;
+    Ok(Json(crate::services::wallets::trades(&state, &address).await?))
+}
+
+/// `GET /wallets/{address}/pnl`: CoinGecko realized/unrealized PnL per token.
+pub async fn wallet_pnl(
+    State(state): State<AppState>,
+    caller: Caller,
+    axum::extract::Path(address): axum::extract::Path<String>,
+) -> AppResult<Json<crate::clients::coingecko_onchain::WalletPnl>> {
+    caller.registered()?;
+    solana_address(&address)?;
+    Ok(Json(crate::services::wallets::pnl(&state, &address).await?))
+}
+
+/// `GET /tokens/{mint}/top-traders`: the token's most profitable wallets (CoinGecko beta).
+pub async fn top_traders(
+    State(state): State<AppState>,
+    caller: Caller,
+    axum::extract::Path(mint): axum::extract::Path<String>,
+) -> AppResult<Json<Vec<crate::clients::coingecko_onchain::TopTrader>>> {
+    const TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+    caller.registered()?;
+    solana_address(&mint)?;
+    let (cg, owned) = (state.coingecko.clone(), mint.clone());
+    let traders = state
+        .cache
+        .get_or_fetch(&state.redis, &format!("top_traders:{mint}"), TTL, move || async move { cg.top_traders(&owned, 10).await })
+        .await?;
+    Ok(Json(traders))
+}
+
 async fn account(state: &AppState, caller: Caller) -> AppResult<(User, Wallet)> {
     let user = caller.registered()?;
     let wallet = wallets::find_by_user(&state.db, user.id)

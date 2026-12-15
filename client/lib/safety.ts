@@ -5,7 +5,8 @@ import type { CoinGeckoCheck } from "@/lib/api";
 // Copy of extension/src/safety.ts (separate packages); keep the two in step.
 const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 });
 
-export type SafetyRow = { key: string; label: string; ok: boolean; reasons: string[]; gt?: boolean };
+/** `info`: shown without a pass/fail verdict (the server sets no threshold for it). */
+export type SafetyRow = { key: string; label: string; ok: boolean; reasons: string[]; gt?: boolean; info?: boolean };
 
 // Which reason belongs to which row (reason texts from server/src/services/spot).
 const MATCH: Record<string, RegExp> = {
@@ -17,6 +18,8 @@ const MATCH: Record<string, RegExp> = {
   mint: /mint more|mint authority/i,
   freeze: /freeze/i,
   price: /price/i,
+  largest: /one wallet holds/i,
+  holders7d: /holders down/i,
 };
 
 const age = (days: number) => (days < 1 ? `${Math.max(1, Math.round(days * 24))}h` : `${Math.floor(days)} day${Math.floor(days) === 1 ? "" : "s"}`);
@@ -50,6 +53,13 @@ export function safetyRows(c: CoinGeckoCheck): { rows: SafetyRow[]; other: strin
   numeric("price", c.price_deviation_percent, (v) => `Price within ${Math.abs(v).toFixed(1)}% of CoinGecko`);
   const price = rows.find((r) => r.key === "price");
   if (price && !price.ok) price.label = `Price ${Math.abs(c.price_deviation_percent!).toFixed(1)}% off CoinGecko`;
+
+  numeric("largest", c.largest_holder_pct, (v) => `Largest holder ${v.toFixed(1)}%`);
+  numeric("holders7d", c.holders_change_7d_pct, (v) => `Holders 7d ${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(0)}%`);
+  if (c.top_traders_exited) {
+    const [exited, of] = c.top_traders_exited;
+    rows.push({ key: "traders", label: `Top traders sold out ${exited}/${of}`, ok: true, reasons: [], info: true });
+  }
 
   return { rows, other: c.reasons.filter((r) => !used.has(r)) };
 }

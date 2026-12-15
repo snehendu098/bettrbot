@@ -12,12 +12,14 @@ import { Button } from "@/components/ui/button";
 import { NumberField } from "@/components/ui/number-field";
 import { Segmented } from "@/components/ui/segmented";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { MoreButton } from "@/components/ui/states";
 import { ValueArea } from "@/components/value-area";
 import { usePhone } from "@/hooks/use-phone";
 import { api, type TokenDetails, type TokenRange } from "@/lib/api";
+import { useApi } from "@/hooks/use-api";
 import { num, positive, spotBuy, spotSell } from "@/lib/commands";
 import { BOT_USERNAME } from "@/lib/config";
-import { usd } from "@/lib/format";
+import { shortAddress, signedUsd, usd } from "@/lib/format";
 
 /** What the sheet shows before details load (from the row the user clicked). */
 export type TokenSheetTarget = {
@@ -29,6 +31,9 @@ export type TokenSheetTarget = {
   position?: string;
   /** Wallet balance, for selling. */
   balance?: number;
+  /** Cost basis and unrealized PnL of the holding, when known. */
+  avgBuy?: number | null;
+  pnl?: number | null;
 };
 
 const RANGES: TokenRange[] = ["1D", "1W", "1M"];
@@ -118,9 +123,11 @@ type Props = {
   onSwap?: (mint: string) => void;
   /** Buy/sell through the bot (ConfirmTrade). */
   onTrade?: (intent: TradeIntent) => void;
+  /** Opens a top trader's wallet. */
+  onOpenWallet?: (address: string) => void;
 };
 
-export function TokenSheet({ target: open, onClose, onSwap, onTrade }: Props) {
+export function TokenSheet({ target: open, onClose, onSwap, onTrade, onOpenWallet }: Props) {
   // Keep the last token on screen while the sheet animates out.
   const [last, setLast] = useState(open);
   if (open && open !== last) setLast(open);
@@ -183,7 +190,23 @@ export function TokenSheet({ target: open, onClose, onSwap, onTrade }: Props) {
               {data?.change_24h != null && <Change pct={data.change_24h} />}
               {data?.change_24h != null && <span className="text-xs text-muted-foreground">24h</span>}
             </div>
-            {target.position && <p className="-mt-3 text-sm text-muted-foreground tabular-nums">{target.position}</p>}
+            {target.position && (
+              <p className="-mt-3 text-sm text-muted-foreground tabular-nums">
+                {target.position}
+                {target.avgBuy != null && (
+                  <>
+                    <br />
+                    Avg buy {usd(target.avgBuy)}
+                    {target.pnl != null && (
+                      <>
+                        {" · PnL "}
+                        <span className={cn("font-medium", target.pnl >= 0 ? "text-gain" : "text-destructive")}>{signedUsd(target.pnl)}</span>
+                      </>
+                    )}
+                  </>
+                )}
+              </p>
+            )}
 
             {error ? (
               <p className="rounded-2xl bg-muted/60 px-4 py-6 text-center text-sm text-muted-foreground">
@@ -240,6 +263,8 @@ export function TokenSheet({ target: open, onClose, onSwap, onTrade }: Props) {
                     )}
                   </>
                 )}
+
+                <TopTraders key={target.mint} mint={target.mint} onOpen={onOpenWallet} />
 
                 {/* About */}
                 {description && (
@@ -394,6 +419,53 @@ function TradeForm({ mint, symbol, balance, onTrade }: { mint: string; symbol: s
       >
         {side === "buy" ? `Buy ${symbol}` : `Sell ${share ?? symbol}${share ? ` of ${symbol}` : ""}`}
       </Button>
+    </section>
+  );
+}
+
+const TRADER_LIMIT = 4;
+
+/** Most profitable traders of this token (GeckoTerminal). Hidden when the token isn't supported. */
+function TopTraders({ mint, onOpen }: { mint: string; onOpen?: (address: string) => void }) {
+  const { data, loading } = useApi(`top-traders:${mint}`, (t) => api.topTraders(t, mint));
+  const [all, setAll] = useState(false);
+  if (loading)
+    return (
+      <div className="flex flex-col gap-2">
+        <Block className="h-4 w-24" />
+        <Block className="h-24 rounded-xl" />
+      </div>
+    );
+  // Errors (404/5xx for unsupported tokens) and empty lists hide the section.
+  if (!data?.length) return null;
+  const rows = all ? data : data.slice(0, TRADER_LIMIT);
+  return (
+    <section className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-semibold">Top traders</h3>
+        <GeckoTerminalAttribution />
+      </div>
+      <ul className="flex flex-col">
+        {rows.map((t) => (
+          <li key={t.address}>
+            <button
+              onClick={() => onOpen?.(t.address)}
+              disabled={!onOpen}
+              aria-label={`Open wallet ${t.label ?? t.address}`}
+              className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-2 py-2 text-left text-sm transition-colors hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-transparent"
+            >
+              <span className="min-w-0 truncate font-medium">{t.label ?? <span className="font-mono">{shortAddress(t.address)}</span>}</span>
+              <span className="shrink-0 text-right tabular-nums">
+                {t.realized_pnl_usd != null ? <span className={t.realized_pnl_usd >= 0 ? "text-gain" : "text-destructive"}>{signedUsd(t.realized_pnl_usd)}</span> : "—"}
+                {t.token_balance != null && (
+                  <span className="block text-xs text-muted-foreground">{t.token_balance > 0 ? `holds ${compact(t.token_balance)}` : "sold out"}</span>
+                )}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {data.length > TRADER_LIMIT && <MoreButton expanded={all} onToggle={() => setAll((a) => !a)} />}
     </section>
   );
 }

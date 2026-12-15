@@ -12,12 +12,11 @@ use crate::state::AppState;
 pub const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
 const MAX_SOL_PER_DAY_LIMIT: Decimal = Decimal::from_parts(1000, 0, 0, false, 0);
 const MAX_ALLOWED_MINTS: usize = 50;
-/// Programs the bot's transactions call directly: compute budget, Jupiter swap, Jupiter
-/// Prediction, Associated Token, Token and Token-2022.
-const ALLOWED_PROGRAMS: [&str; 6] = [
+/// Programs the bot's transactions call directly: compute budget, Jupiter swap, Associated
+/// Token, Token and Token-2022.
+const ALLOWED_PROGRAMS: [&str; 5] = [
     "ComputeBudget111111111111111111111111111111",
     "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
-    "3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp",
     "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
     "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
     "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
@@ -140,13 +139,8 @@ pub fn sol_to_lamports(sol: Decimal) -> Option<u64> {
 /// ponytail: Token programs are allowlisted wholesale; narrow to instruction names if Privy
 /// policies gain Token-program field sources.
 fn policy_rules(max_lamports_per_trade: u64) -> Value {
-    // Spot and fees are signed and sent by Privy; prediction orders are only signed, because
-    // Jupiter sends them with its co-signature.
-    let rules: Vec<Value> = ["signAndSendTransaction", "signTransaction"]
-        .into_iter()
-        .flat_map(|method| method_rules(method, max_lamports_per_trade))
-        .collect();
-    Value::Array(rules)
+    // Spot and fees are signed and sent by Privy; nothing is signed without being sent.
+    Value::Array(method_rules("signAndSendTransaction", max_lamports_per_trade).into())
 }
 
 fn method_rules(method: &str, max_lamports_per_trade: u64) -> [Value; 2] {
@@ -231,11 +225,10 @@ mod tests {
     }
 
     #[test]
-    fn policy_lets_bot_sign_prediction_orders_for_jupiter_to_send() {
+    fn policy_only_allows_sign_and_send() {
         let rules = policy_rules(100_000_000);
         let methods: Vec<&str> = rules.as_array().unwrap().iter().map(|r| r["method"].as_str().unwrap()).collect();
-        assert!(methods.contains(&"signTransaction"));
-        assert!(methods.contains(&"signAndSendTransaction"));
-        assert!(rules.to_string().contains("3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp"));
+        assert!(methods.iter().all(|m| *m == "signAndSendTransaction"), "{methods:?}");
+        assert!(!rules.to_string().contains("3ZZuTbwC6aJbvteyVxXUS7gtFYdf7AuXeitx6VyvjvUp"));
     }
 }

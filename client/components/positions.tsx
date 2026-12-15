@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "motion/react";
+import Link from "next/link";
 import { useState } from "react";
 import { cn } from "cn";
 
@@ -8,35 +9,28 @@ import { AssetAvatar } from "@/components/asset-avatar";
 import { CoinGeckoAttribution } from "@/components/coingecko";
 import { ConfirmTrade, type TradeIntent } from "@/components/confirm-trade";
 import { baseSymbol, PerpSheet, type PerpSheetTarget } from "@/components/perp-sheet";
-import { PredictionSheet, predictTitle } from "@/components/prediction-sheet";
 import { TokenSheet, type TokenSheetTarget } from "@/components/token-sheet";
+import { WalletSheet } from "@/components/wallet-sheet";
+import { FollowingTable } from "@/components/following-table";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
-import { Name, Table, td } from "@/components/ui/table";
+import { Name, rowProps, Table } from "@/components/ui/table";
 import { Cmd, Empty, ErrorState, MoreButton, SkeletonRows } from "@/components/ui/states";
-import { useHoldings, usePerpAccounts, usePredictPositions } from "@/hooks/use-data";
-import { type Holding, type PerpAccount, type PredictPosition, USDC_MINT } from "@/lib/api";
+import { useHoldings, usePerpAccounts } from "@/hooks/use-data";
+import { useFollows } from "@/hooks/use-follows";
+import { type Holding, type PerpAccount, USDC_MINT } from "@/lib/api";
 import { BOT_USERNAME } from "@/lib/config";
-import { cents, signedUsd, usd } from "@/lib/format";
+import { signedUsd, usd } from "@/lib/format";
 import { rowIn } from "@/lib/motion";
 import { VENUES, venueOf } from "@/lib/venues";
 
-type Tab = "spot" | "perps" | "predictions";
+type Tab = "spot" | "perps" | "following";
 
 // null = venue unreadable right now; never show it as $0.
 const orUnavailable = (n: number | null) => (n === null ? "unavailable" : usd(n));
 const tone = (n: number) => (n >= 0 ? "text-gain" : "text-destructive");
 
 const amount = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 6 });
-// Whole row opens the token sheet; hover tints the cells (rows can't round their own background).
-const clickRow = `${td} cursor-pointer outline-none [&>td]:transition-colors hover:[&>td]:bg-muted/50 focus-visible:[&>td]:bg-muted/50 [&>td:first-child]:rounded-l-xl [&>td:last-child]:rounded-r-xl`;
-const rowProps = (open: () => void, label: string) => ({
-  onClick: open,
-  onKeyDown: (e: React.KeyboardEvent) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), open()),
-  tabIndex: 0,
-  "aria-label": label,
-  className: clickRow,
-});
 
 /** USDC held as perp collateral, per active venue, shown like a spot row. */
 const venueUsdc = (accounts: PerpAccount[]) => accounts.filter((a) => a.status === "active" && a.equity_usd !== null);
@@ -59,7 +53,16 @@ function SpotTable({ tokens, venues, onOpen, limit }: SpotTableProps) {
       {...rowIn(i)}
       {...rowProps(
         () =>
-          onOpen({ mint: t.mint, symbol: t.symbol, name: t.name, image: t.image, balance: t.balance, position: `You hold ${amount(t.balance)} ${t.symbol} ≈ ${usd(t.value_usd)}` }),
+          onOpen({
+            mint: t.mint,
+            symbol: t.symbol,
+            name: t.name,
+            image: t.image,
+            balance: t.balance,
+            position: `You hold ${amount(t.balance)} ${t.symbol} ≈ ${usd(t.value_usd)}`,
+            avgBuy: t.avg_buy_usd,
+            pnl: t.unrealized_pnl_usd,
+          }),
         `${t.name} details`,
       )}
     >
@@ -79,9 +82,13 @@ function SpotTable({ tokens, venues, onOpen, limit }: SpotTableProps) {
         )}
       </td>
       <td>
-        {amount(t.balance)} {t.symbol}
+        {amount(t.balance)}
       </td>
       <td className="font-medium">{usd(t.value_usd)}</td>
+      <td>
+        {t.unrealized_pnl_usd != null ? <span className={cn("font-medium", tone(t.unrealized_pnl_usd))}>{signedUsd(t.unrealized_pnl_usd)}</span> : "—"}
+        {t.avg_buy_usd != null && <p className="text-xs text-muted-foreground">avg {usd(t.avg_buy_usd)}</p>}
+      </td>
     </motion.tr>
   );
 
@@ -112,10 +119,11 @@ function SpotTable({ tokens, venues, onOpen, limit }: SpotTableProps) {
         </td>
         <td>{usdc ? usd(usdc.price_usd) : ""}</td>
         <td>
-          {amount(equity)} USDC
+          {amount(equity)}
           {a.available_usd !== null && <p className="text-xs text-muted-foreground">available {usd(a.available_usd)}</p>}
         </td>
         <td className="font-medium">{usd(equity)}</td>
+        <td className="text-muted-foreground">—</td>
       </motion.tr>
     );
   };
@@ -126,7 +134,7 @@ function SpotTable({ tokens, venues, onOpen, limit }: SpotTableProps) {
   ]
     .sort((a, b) => b.value - a.value)
     .slice(0, limit);
-  return <Table head={["Token", "Price", "Balance", "Value"]}>{rows.map((r, i) => r.render(i))}</Table>;
+  return <Table head={["Token", "Price", "Balance", "Value", "PnL"]}>{rows.map((r, i) => r.render(i))}</Table>;
 }
 
 /** USDC margin per venue, above the positions: what the bot can trade perps with. */
@@ -224,7 +232,7 @@ function PerpsTable({ accounts, onSetupPhoenix, onOpen, logo, limit }: PerpsTabl
             <td>
               {usd(p.size * p.mark)}
               <p className="text-xs text-muted-foreground">
-                {p.size.toLocaleString()} {sym}
+                {p.size.toLocaleString()}
               </p>
             </td>
             <td>
@@ -241,63 +249,22 @@ function PerpsTable({ accounts, onSetupPhoenix, onOpen, logo, limit }: PerpsTabl
   );
 }
 
-type PredictionsTableProps = { positions: PredictPosition[]; limit?: number; onOpen: (p: PredictPosition) => void };
-
-function PredictionsTable({ positions: all, limit, onOpen }: PredictionsTableProps) {
-  const positions = all.slice(0, limit);
-  if (!positions.length)
-    return <Empty title="No prediction positions" hint={<>Tweet <Cmd>@{BOT_USERNAME} m y CODE $5</Cmd> (min $5)</>} />;
-  return (
-    <Table head={["Market", "Contracts", "Avg / Mark", "Value", "PnL"]}>
-      {positions.map((p, i) => (
-        <motion.tr key={`${p.market_id}-${p.outcome}`} {...rowIn(i)} {...rowProps(() => onOpen(p), `${predictTitle(p)} details`)}>
-          <td className="max-w-md">
-            <div className="flex items-center gap-3">
-              <AssetAvatar tokens={[]} venue="jupiter_predict" />
-              <Name
-                title={predictTitle(p)}
-                detail={
-                  <span className="flex items-center gap-1.5">
-                    <span className={cn("font-medium", p.outcome === "yes" ? "text-gain" : "text-destructive")}>
-                      {p.outcome === "yes" ? "Yes" : "No"}
-                    </span>
-                    {p.code && <span className="rounded bg-primary px-1.5 font-mono text-[10px] text-primary-foreground">{p.code}</span>}
-                    {p.claimable && <span className="text-gain">· Won, auto-claiming</span>}
-                    {!p.claimable && p.market_status && p.market_status !== "open" && <span>· {p.market_status}</span>}
-                  </span>
-                }
-              />
-            </div>
-          </td>
-          <td>{p.contracts.toLocaleString()}</td>
-          <td>
-            {cents(p.avg_price)}
-            <p className="text-xs text-muted-foreground">{cents(p.mark_price)}</p>
-          </td>
-          <td className="font-medium">{usd(p.value_usd)}</td>
-          <td className={cn("font-medium", tone(p.pnl_usd))}>{signedUsd(p.pnl_usd)}</td>
-        </motion.tr>
-      ))}
-    </Table>
-  );
-}
-
 export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => void; onSwap?: (fromMint: string) => void }) {
   const [tab, setTab] = useState<Tab>("spot");
   const [sheet, setSheet] = useState<TokenSheetTarget | null>(null);
   const [perpSheet, setPerpSheet] = useState<PerpSheetTarget | null>(null);
   const [intent, setIntent] = useState<TradeIntent | null>(null);
-  const [predictSheet, setPredictSheet] = useState<PredictPosition | null>(null);
-  const [expanded, setExpanded] = useState<Record<Tab, boolean>>({ spot: false, perps: false, predictions: false });
+  const [wallet, setWallet] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Record<Tab, boolean>>({ spot: false, perps: false, following: false });
   const limit = expanded[tab] ? undefined : ROW_LIMIT;
   const holdings = useHoldings();
   const perps = usePerpAccounts();
-  const predictions = usePredictPositions();
+  const follows = useFollows();
 
   const counts: Record<Tab, number | undefined> = {
     spot: holdings.data && spotCount(holdings.data.tokens, venueUsdc(perps.data ?? [])),
     perps: perps.data?.reduce((n, a) => n + a.positions.length, 0),
-    predictions: predictions.data?.length,
+    following: follows.data?.length,
   };
   const label = (t: Tab, name: string) => (
     <>
@@ -313,13 +280,24 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
     undefined;
   const openPerp = (t: PerpSheetTarget) => setPerpSheet({ ...t, image: perpLogo(t.venue, t.symbol) });
 
-  const q = { spot: holdings, perps, predictions }[tab];
+  const q = { spot: holdings, perps, following: follows }[tab];
   const body = () => {
     if (q.loading) return <SkeletonRows />;
-    if (q.error) return <ErrorState what={tab === "spot" ? "balances" : tab} onRetry={q.retry} />;
+    if (q.error) return <ErrorState what={{ spot: "balances", perps: "perps", following: "followed wallets" }[tab]} onRetry={q.retry} />;
     if (tab === "spot") return <SpotTable tokens={holdings.data!.tokens} venues={venueUsdc(perps.data ?? [])} onOpen={setSheet} limit={limit} />;
     if (tab === "perps") return <PerpsTable accounts={perps.data!} onSetupPhoenix={onSetupPhoenix} onOpen={openPerp} logo={perpLogo} limit={limit} />;
-    return <PredictionsTable positions={predictions.data!} limit={limit} onOpen={setPredictSheet} />;
+    if (!follows.data!.length)
+      return (
+        <Empty
+          title="Follow wallets to watch their trades."
+          hint={
+            <Link href="/wallets" className="font-medium text-foreground underline-offset-4 hover:underline">
+              Look up a wallet
+            </Link>
+          }
+        />
+      );
+    return <FollowingTable rows={follows.data!.slice(0, ROW_LIMIT)} onOpen={setWallet} />;
   };
 
   return (
@@ -330,9 +308,14 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
             Positions
           </h2>
           <p className="text-sm text-muted-foreground tabular-nums">
-            {holdings.data
-              ? `Perps ${orUnavailable(holdings.data.perps_collateral_usd)} · Predictions ${orUnavailable(holdings.data.predictions_usd)}`
-              : "Spot balances, perps and prediction markets"}
+            {holdings.data ? (
+              <>
+                Perps {orUnavailable(holdings.data.perps_collateral_usd)}
+                <PnlSummary pnl={holdings.data.pnl} />
+              </>
+            ) : (
+              "Spot balances and perps"
+            )}
           </p>
         </div>
         <Segmented
@@ -342,7 +325,7 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
           options={[
             { value: "spot", label: label("spot", "Spot") },
             { value: "perps", label: label("perps", "Perps") },
-            { value: "predictions", label: label("predictions", "Predictions") },
+            { value: "following", label: label("following", "Following") },
           ]}
         />
       </div>
@@ -355,19 +338,23 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
           transition={{ duration: 0.15 }}
         >
           {body()}
-          {!q.loading && !q.error && (counts[tab] ?? 0) > ROW_LIMIT && (
-            <MoreButton expanded={expanded[tab]} onToggle={() => setExpanded((e) => ({ ...e, [tab]: !e[tab] }))} />
-          )}
+          {!q.loading && !q.error && (counts[tab] ?? 0) > ROW_LIMIT &&
+            (tab === "following" ? (
+              <MoreButton href="/following" />
+            ) : (
+              <MoreButton expanded={expanded[tab]} onToggle={() => setExpanded((e) => ({ ...e, [tab]: !e[tab] }))} />
+            ))}
           {tab === "spot" && holdings.data && <CoinGeckoAttribution label="Price data by" className="mt-3" />}
         </motion.div>
       </AnimatePresence>
+      <WalletSheet address={wallet} holdings={holdings.data?.tokens ?? []} onClose={() => setWallet(null)} onTrade={setIntent} />
       <PerpSheet target={perpSheet} accounts={perps.data ?? []} onClose={() => setPerpSheet(null)} onTrade={setIntent} />
-      <PredictionSheet position={predictSheet} onClose={() => setPredictSheet(null)} onTrade={setIntent} />
       <ConfirmTrade intent={intent} onClose={() => setIntent(null)} />
       <TokenSheet
         target={sheet}
         onClose={() => setSheet(null)}
         onTrade={setIntent}
+        onOpenWallet={setWallet}
         onSwap={
           onSwap &&
           ((from) => {
@@ -377,5 +364,17 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
         }
       />
     </section>
+  );
+}
+
+/** " · PnL +$x (realized $y)": hidden when unknown or all zero. */
+function PnlSummary({ pnl }: { pnl?: { realized_usd: number; unrealized_usd: number } | null }) {
+  if (!pnl || (pnl.realized_usd === 0 && pnl.unrealized_usd === 0)) return null;
+  return (
+    <>
+      {" · PnL "}
+      <span className={cn("font-medium", tone(pnl.unrealized_usd))}>{signedUsd(pnl.unrealized_usd)}</span>
+      {` (realized ${signedUsd(pnl.realized_usd)})`}
+    </>
   );
 }

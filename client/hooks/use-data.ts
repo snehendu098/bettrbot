@@ -20,14 +20,12 @@ const holdings = shared("holdings", api.holdings);
 const activity = shared("activity", (t) => api.activity(t, { limit: 50 }));
 const posts = shared("posts", api.listPosts);
 const perps = shared("perps", api.perpAccounts);
-const predictions = shared("predictions", api.predictPositions);
 
 export const useHoldings = () => useLiveData(["holdings"], holdings);
 export const useActivity = () => useLiveData(["activity"], activity);
 export const usePortfolio = (range: PortfolioRange) => useLiveData(["holdings"], (t) => api.portfolio(t, range), range);
 export const usePosts = () => useLiveData(["posts"], posts);
 export const usePerpAccounts = () => useLiveData(["positions"], perps);
-export const usePredictPositions = () => useLiveData(["positions"], predictions);
 
 /** Server's public flags. Unknown until loaded; money actions stay disabled until then. */
 export function usePublicConfig() {

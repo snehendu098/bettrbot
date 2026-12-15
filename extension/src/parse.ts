@@ -1,10 +1,8 @@
 // Mirrors the bot's grammar (server/src/services/intent.rs):
 //   s b|s <token> <amount>
 //   p l|s <coin> <usd margin> <lev>x [pac|phx]   ·   p c <coin> [pac|phx]
-//   m y|n <code> $<usd>                           ·   m c <code>
 
 export const BOT = "bettrbot0";
-export const CODE = /^[0-9A-HJKMNP-TV-Z]{4}$/;
 const MENTION = new RegExp(`@${BOT}(?![A-Za-z0-9_])`, "gi");
 
 /** A command template offered right after the mention. */
@@ -15,9 +13,6 @@ export const TEMPLATES: Template[] = [
   { insert: "p l ", label: "Open a perp long", example: "p l SOL 10 5x" },
   { insert: "p s ", label: "Open a perp short", example: "p s BTC 10 3x" },
   { insert: "p c ", label: "Close a perp", example: "p c SOL" },
-  { insert: "m y ", label: "Bet Yes on a market", example: "m y K7Q2 $5" },
-  { insert: "m n ", label: "Bet No on a market", example: "m n K7Q2 $5" },
-  { insert: "m c ", label: "Sell a prediction", example: "m c K7Q2" },
 ];
 
 /**
@@ -29,12 +24,11 @@ export type Context =
   | { kind: "token"; q: string; start: number; end: number }
   | { kind: "perp"; q: string; start: number; end: number }
   | { kind: "leverage"; q: string; symbol: string; side: "l" | "s"; margin: number | null; start: number; end: number }
-  | { kind: "amount"; slot: AmountSlot; subject: string; side?: "y" | "n"; q: string; start: number; end: number }
-  | { kind: "market"; q: string; start: number; end: number }
+  | { kind: "amount"; slot: AmountSlot; subject: string; q: string; start: number; end: number }
   | { kind: "hint"; text: string };
 
-/** buy = SOL to spend · sell = tokens to sell · margin = perp USD margin · stake = prediction USD. */
-export type AmountSlot = "buy" | "sell" | "margin" | "stake";
+/** buy = SOL to spend · sell = tokens to sell · margin = perp USD margin. */
+export type AmountSlot = "buy" | "sell" | "margin";
 
 /** "$12.5" / "12.5" → 12.5; anything else (letters, "", "0.") → null. */
 export function amountOf(word: string): number | null {
@@ -62,7 +56,7 @@ export function parseContext(before: string): Context | null {
   const n = words.length;
 
   // "@bettrbot0 ", "@bettrbot0 s", "@bettrbot0 s " → command templates.
-  if (n === 0 || (n === 1 && "spm".includes(product) && partial.length <= 1)) {
+  if (n === 0 || (n === 1 && "sp".includes(product) && partial.length <= 1)) {
     const typed = [...words, partial].join(" ").toLowerCase();
     const cmdStart = before.length - tail.trimStart().length;
     return { kind: "template", q: typed, start: cmdStart, end: before.length };
@@ -84,23 +78,6 @@ export function parseContext(before: string): Context | null {
     return null;
   }
 
-  if (product === "m" && (verb === "y" || verb === "n" || verb === "c")) {
-    // A code was picked or typed: the next slot is the stake (y/n); closing takes nothing more.
-    if (n >= 3 && CODE.test(words[2].toUpperCase())) {
-      const code = words[2].toUpperCase();
-      if (verb === "c") return n > 3 || partial ? { kind: "hint", text: "Close sells your whole position, no amount needed" } : null;
-      return n === 3 ? { kind: "amount", slot: "stake", subject: code, side: verb, q: partial, start: partialStart, end: before.length } : null;
-    }
-    if (n === 2 && CODE.test(partial.toUpperCase())) return null; // a code is being typed, not a search
-    // Market search spans several words.
-    const rest = [...words.slice(2), partial].join(" ").trim();
-    if (rest.includes("$")) return null;
-    if (!rest) return { kind: "hint", text: "A few words about the market, e.g. bitcoin 100k" };
-    if (rest.length < 2) return null;
-    const restStart = before.trimEnd().length - rest.length;
-    return { kind: "market", q: rest, start: restStart, end: before.length };
-  }
-
   return null;
 }
 
@@ -108,9 +85,7 @@ export function parseContext(before: string): Context | null {
 export type Command =
   | { kind: "spot"; verb: "b" | "s"; subject: string; amount: number }
   | { kind: "perp"; side: "l" | "s"; coin: string; margin: number; lev: number }
-  | { kind: "perp-close"; coin: string }
-  | { kind: "predict"; side: "y" | "n"; code: string; usd: number }
-  | { kind: "predict-close"; code: string };
+  | { kind: "perp-close"; coin: string };
 
 const NUM = String.raw`\$?(\d*\.?\d+)`;
 const VENUE = String.raw`(?: (?:pac|pacifica|phx|phoenix))?`;
@@ -125,9 +100,6 @@ export function parseCommand(text: string): Command | null {
   if ((m = new RegExp(`^p ([ls]) \\$?([A-Za-z0-9]{1,12}) ${NUM} (\\d{1,3})x${VENUE}$`, "i").exec(cmd)))
     return { kind: "perp", side: m[1].toLowerCase() as "l" | "s", coin: m[2].toUpperCase(), margin: Number(m[3]), lev: Number(m[4]) };
   if ((m = new RegExp(`^p c \\$?([A-Za-z0-9]{1,12})${VENUE}$`, "i").exec(cmd))) return { kind: "perp-close", coin: m[1].toUpperCase() };
-  if ((m = new RegExp(`^m ([yn]) ([0-9A-Za-z]{4}) ${NUM}$`, "i").exec(cmd)))
-    return { kind: "predict", side: m[1].toLowerCase() as "y" | "n", code: m[2].toUpperCase(), usd: Number(m[3]) };
-  if ((m = /^m c ([0-9A-Za-z]{4})$/i.exec(cmd))) return { kind: "predict-close", code: m[1].toUpperCase() };
   return null;
 }
 

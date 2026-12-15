@@ -19,28 +19,6 @@ const MAX_LEVERAGE: u32 = 100;
 pub enum Intent {
     Spot(SpotIntent),
     Perp(PerpIntent),
-    Predict(PredictIntent),
-}
-
-/// Predictions: `m y|n <code> $<usd>` buys Yes/No, `m c <code>` sells the whole position.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PredictIntent {
-    pub action: PredictAction,
-    /// Normalized market code (see `predict::codes`).
-    pub code: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PredictAction {
-    Buy { outcome: Outcome, usd: Decimal },
-    Close,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
-#[sqlx(type_name = "predict_outcome", rename_all = "lowercase")]
-pub enum Outcome {
-    Yes,
-    No,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,10 +135,6 @@ pub enum ParseError {
     BadLeverage,
     #[error("venue must be pac or phx")]
     BadVenue,
-    #[error("use: m y|n <code> $<usd>, or m c <code>")]
-    BadPredictSyntax,
-    #[error("market code must be 4 characters, find it with the bettr extension")]
-    BadMarketCode,
     #[error("percent must be above 0% and at most 100%")]
     BadPercent,
 }
@@ -174,9 +148,6 @@ pub fn parse(text: &str) -> Result<Intent, ParseError> {
         }
         [product, rest @ ..] if product.eq_ignore_ascii_case("p") => {
             parse_perp(rest).map(Intent::Perp)
-        }
-        [product, rest @ ..] if product.eq_ignore_ascii_case("m") => {
-            parse_predict(rest).map(Intent::Predict)
         }
         _ => Err(ParseError::UnknownCommand),
     }
@@ -312,11 +283,6 @@ pub fn to_command(intent: &Intent) -> String {
             };
             format!("p {action}{venue}")
         }
-        Intent::Predict(bet) => match bet.action {
-            PredictAction::Buy { outcome: Outcome::Yes, usd } => format!("m y {} {}", bet.code, usd.normalize()),
-            PredictAction::Buy { outcome: Outcome::No, usd } => format!("m n {} {}", bet.code, usd.normalize()),
-            PredictAction::Close => format!("m c {}", bet.code),
-        },
     }
 }
 
@@ -324,24 +290,6 @@ fn exits_words(exits: Exits) -> String {
     let tp = exits.take_profit.map(|p| format!(" tp{}", p.normalize())).unwrap_or_default();
     let sl = exits.stop_loss.map(|p| format!(" sl{}", p.normalize())).unwrap_or_default();
     format!("{tp}{sl}")
-}
-
-fn parse_predict(words: &[&str]) -> Result<PredictIntent, ParseError> {
-    let (action, code) = match words {
-        [action, code] if action.eq_ignore_ascii_case("c") => (PredictAction::Close, code),
-        [action, code, usd] => {
-            let outcome = match action.to_ascii_lowercase().as_str() {
-                "y" => Outcome::Yes,
-                "n" => Outcome::No,
-                _ => return Err(ParseError::BadPredictSyntax),
-            };
-            let usd = parse_amount(usd.strip_prefix('$').unwrap_or(usd))?;
-            (PredictAction::Buy { outcome, usd }, code)
-        }
-        _ => return Err(ParseError::BadPredictSyntax),
-    };
-    let code = crate::services::predict::codes::normalize(code).ok_or(ParseError::BadMarketCode)?;
-    Ok(PredictIntent { action, code })
 }
 
 fn parse_perp_symbol(raw: &str) -> Result<String, ParseError> {
@@ -542,36 +490,12 @@ mod tests {
     }
 
     #[test]
-    fn parses_prediction_buys_and_close() {
-        let buy_yes = PredictIntent {
-            action: PredictAction::Buy { outcome: Outcome::Yes, usd: Decimal::TEN },
-            code: "K7Q2".into(),
-        };
-        assert_eq!(parse("m y K7Q2 $10").unwrap(), Intent::Predict(buy_yes));
-        let buy_no = PredictIntent {
-            action: PredictAction::Buy { outcome: Outcome::No, usd: Decimal::from_str("5.5").unwrap() },
-            code: "0111".into(),
-        };
-        assert_eq!(parse("M N o1li 5.5").unwrap(), Intent::Predict(buy_no));
-        let close = PredictIntent { action: PredictAction::Close, code: "K7Q2".into() };
-        assert_eq!(parse("m c k7q2").unwrap(), Intent::Predict(close));
-    }
-
-    #[test]
-    fn rejects_malformed_predictions() {
-        assert_eq!(parse("m y K7Q2"), Err(ParseError::BadPredictSyntax));
-        assert_eq!(parse("m x K7Q2 $10"), Err(ParseError::BadPredictSyntax));
-        assert_eq!(parse("m y bitcoin $10"), Err(ParseError::BadMarketCode));
-        assert_eq!(parse("m y K7Q2 $0"), Err(ParseError::BadAmount));
-        assert_eq!(parse("m c K7Q2 $10"), Err(ParseError::BadPredictSyntax));
-    }
-
-    #[test]
     fn leading_mentions_are_ignored() {
-        let plain = parse("m c 6Q2M").unwrap();
-        assert_eq!(parse("@bettrbot0 m c 6Q2M").unwrap(), plain);
-        assert_eq!(parse("@bettrbot0 @alice m c 6Q2M").unwrap(), plain);
-        assert!(parse("m c @alice").is_err());
+        let plain = parse("p c SOL").unwrap();
+        assert_eq!(parse("@bettrbot0 p c SOL").unwrap(), plain);
+        assert_eq!(parse("@bettrbot0 @alice p c SOL").unwrap(), plain);
+        assert!(parse("p c @alice").is_err());
+        assert_eq!(parse("m y K7Q2 $5"), Err(ParseError::UnknownCommand));
     }
 
     #[test]
@@ -581,8 +505,6 @@ mod tests {
             ("s s EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v 5", "s s EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v 5"),
             ("p l sol $20 3x phoenix", "p l SOL 20 3x phx"),
             ("P C btc", "p c BTC"),
-            ("m n o1li 5.50", "m n 0111 5.5"),
-            ("m c K7Q2", "m c K7Q2"),
             ("s s bonk 50.0%", "s s bonk 50%"),
             ("p l sol 5 3x sl52 lim56.20 tp60", "p l SOL 5 3x lim56.2 tp60 sl52"),
             ("p c sol 25%", "p c SOL 25%"),

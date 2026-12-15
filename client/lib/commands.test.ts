@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { num, perpCancel, perpClose, perpOpen, perpTpsl, positive, predictClose, spotBuy, spotSell } from "./commands";
+import { num, perpCancel, perpClose, perpOpen, perpTpsl, positive, spotBuy, spotSell } from "./commands";
 
 test("perp opens: market, limit, TP/SL", () => {
   expect(perpOpen({ side: "long", symbol: "SOL", margin: 5, leverage: 3 })).toBe("p l SOL 5 3x");
@@ -12,7 +12,6 @@ test("perp opens: market, limit, TP/SL", () => {
 test("close, cancel, tp/sl", () => {
   expect(perpClose("SOL", 100)).toBe("p c SOL");
   expect(perpClose("SOL", 25)).toBe("p c SOL 25%");
-  expect(predictClose("6Q2M")).toBe("m c 6Q2M");
   expect(perpCancel("SOL")).toBe("p x SOL");
   expect(perpTpsl("SOL", 60, 52)).toBe("p t SOL tp60 sl52");
   expect(perpTpsl("SOL", undefined, 52)).toBe("p t SOL sl52");

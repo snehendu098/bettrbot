@@ -8,7 +8,7 @@ import { shortDate } from "@/lib/format";
 import { rowIn } from "@/lib/motion";
 import { venueOf } from "@/lib/venues";
 
-export const ACTIVITY_LABEL = { swap: "Swapped", send: "Sent", receive: "Received", perp: "Perp", prediction: "Prediction" };
+export const ACTIVITY_LABEL = { swap: "Swapped", send: "Sent", receive: "Received", perp: "Perp" };
 
 export function StatusChip({ status }: { status: ActivityItem["status"] }) {
   if (!status || status === "confirmed") return null;

@@ -25,7 +25,7 @@ export type TradingRulesInput = Pick<
 
 export type PostStatus = "received" | "processing" | "executed" | "rejected" | "failed";
 
-export type OrderKind = "swap" | "perp" | "prediction";
+export type OrderKind = "swap" | "perp";
 export type OrderStatus = "pending" | "confirmed" | "failed";
 
 /** The order a post produced, if it got that far. */
@@ -66,6 +66,10 @@ export type Holding = {
   price_usd: number;
   change_24h: number | null;
   value_usd: number;
+  /** Cost basis from the wallet's trades (CoinGecko); null when unknown (usually SOL/USDC). */
+  avg_buy_usd?: number | null;
+  realized_pnl_usd?: number | null;
+  unrealized_pnl_usd?: number | null;
 };
 
 export type Holdings = {
@@ -73,7 +77,8 @@ export type Holdings = {
   total_usd: number;
   /** null when the venue couldn't be read right now (never a guess). */
   perps_collateral_usd: number | null;
-  predictions_usd: number | null;
+  /** Spot PnL by cost basis; null when unavailable. */
+  pnl?: { realized_usd: number; unrealized_usd: number } | null;
   /** SOL first, then tokens by value. */
   tokens: Holding[];
 };
@@ -103,29 +108,6 @@ export type PerpSetupStep =
   | { step: "register"; transaction: string } // sign only, then registerPhoenix
   | { step: "delegate"; transaction: string } // sign and send, then confirmPhoenix
   | { step: "done" };
-
-export type MarketMatch = {
-  code: string;
-  title: string;
-  event_title: string;
-  yes_price: number;
-  no_price: number;
-  closes_at: string;
-};
-
-export type PredictPosition = {
-  code: string | null;
-  title: string | null;
-  market_id: string;
-  outcome: "yes" | "no";
-  contracts: number;
-  avg_price: number;
-  mark_price: number;
-  value_usd: number;
-  pnl_usd: number;
-  claimable: boolean;
-  market_status: string | null;
-};
 
 export type PerpPosition = {
   symbol: string;
@@ -181,11 +163,46 @@ export type CoinGeckoCheck = {
   freeze_authority: boolean | null;
   coingecko_price_usd: number | null;
   price_deviation_percent?: number | null;
+  /** Smart-money signals (null when CoinGecko has no data). */
+  largest_holder_pct?: number | null;
+  holders_change_7d_pct?: number | null;
+  /** [top traders who sold out, of how many]. */
+  top_traders_exited?: [number, number] | null;
 };
+
+export type WalletTrade = {
+  time: string;
+  side: "buy" | "sell";
+  mint: string;
+  symbol: string | null;
+  image: string | null;
+  amount: number | null;
+  usd: number | null;
+  tx: string;
+};
+
+export type WalletPnl = {
+  total_realized_pnl_usd: number | null;
+  total_unrealized_pnl_usd: number | null;
+  token_stats: { address: string; symbol: string | null; realized_pnl_usd: number | null; unrealized_pnl_usd: number | null; average_buy_price_usd: number | null }[];
+};
+
+export type Follow = {
+  address: string;
+  label: string | null;
+  followed_at: string;
+  realized_pnl_usd: number | null;
+  unrealized_pnl_usd: number | null;
+  last_trade_at: string | null;
+};
+
+export type TopTrader = { address: string; realized_pnl_usd: number | null; unrealized_pnl_usd: number | null; token_balance: number | null; label: string | null };
+
+export type PerpStats = { price: string | null; index: number | null; funding_rate_pct: number | null; open_interest_usd: number | null; volume_24h_usd: number | null };
 /** What the bot would reply to a command (/preview), or did reply after trading (/trade). */
 export type TradePreview = {
   status: "ok" | "blocked" | "invalid" | "not_set_up";
-  product: "spot" | "perp" | "prediction" | null;
+  product: "spot" | "perp" | null;
   reply: string;
   coingecko?: CoinGeckoCheck | null;
 };
@@ -289,9 +306,6 @@ export const api = {
   setBotSigner: (t: GetToken, enabled: boolean) =>
     apiRequest<Account>(t, "/account/bot-signer", { method: "POST", body: JSON.stringify({ enabled }) }),
   perpAccounts: (t: GetToken) => apiRequest<PerpAccount[]>(t, "/perps/accounts"),
-  searchMarkets: (t: GetToken, q: string) =>
-    apiRequest<MarketMatch[]>(t, `/predict/search?q=${encodeURIComponent(q)}`),
-  predictPositions: (t: GetToken) => apiRequest<PredictPosition[]>(t, "/predict/positions"),
   perpSetup: (t: GetToken, venue: PerpVenue, depositUsdc?: string) =>
     apiRequest<PerpSetupStep>(t, `/perps/${venue}/setup`, {
       method: "POST",
@@ -307,9 +321,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ usdc }),
     }),
-  /** Yes price (0..1) bars, oldest first. History only: no stream. */
-  predictCandles: (t: GetToken, marketId: string, interval: CandleInterval) =>
-    apiRequest<Candle[]>(t, `/predict/${encodeURIComponent(marketId)}/candles?interval=${interval}`),
   perpCandles: (t: GetToken, venue: PerpVenue, symbol: string, interval: CandleInterval, before?: number) =>
     apiRequest<Candle[]>(
       t,
@@ -327,6 +338,16 @@ export const api = {
   swap: (t: GetToken, fromMint: string, toMint: string, amount: string, signal?: AbortSignal) =>
     apiRequest<SwapQuote>(t, "/swap", { method: "POST", body: JSON.stringify({ from_mint: fromMint, to_mint: toMint, amount }), signal }),
   /** CoinGecko screen under the user's preset; 404 when CoinGecko doesn't know the token. */
+  follows: (t: GetToken) => apiRequest<Follow[]>(t, "/follows"),
+  /** Follow or relabel (idempotent). */
+  follow: (t: GetToken, address: string, label?: string) =>
+    apiRequest<unknown>(t, "/follows", { method: "POST", body: JSON.stringify(label === undefined ? { address } : { address, label }) }),
+  unfollow: (t: GetToken, address: string) => apiRequest<unknown>(t, `/follows/${encodeURIComponent(address)}`, { method: "DELETE" }),
+  topTraders: (t: GetToken, mint: string) => apiRequest<TopTrader[]>(t, `/tokens/${encodeURIComponent(mint)}/top-traders`),
+  walletTrades: (t: GetToken, address: string) => apiRequest<WalletTrade[]>(t, `/wallets/${encodeURIComponent(address)}/trades`),
+  walletPnl: (t: GetToken, address: string) => apiRequest<WalletPnl>(t, `/wallets/${encodeURIComponent(address)}/pnl`),
+  perpStats: (t: GetToken, venue: PerpVenue, symbol: string) =>
+    apiRequest<PerpStats>(t, `/perps/${venue}/stats?symbol=${encodeURIComponent(symbol)}`),
   tokenSafety: (t: GetToken, mint: string) => apiRequest<CoinGeckoCheck>(t, `/tokens/${encodeURIComponent(mint)}/safety`),
   searchTokens: (t: GetToken, q: string, signal?: AbortSignal) =>
     apiRequest<TokenMatch[]>(t, `/tokens/search?q=${encodeURIComponent(q)}`, { signal }),

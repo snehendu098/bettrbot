@@ -1,4 +1,4 @@
-//! The wallet's live value: SOL + tokens (CoinGecko prices), perps collateral, predictions.
+//! The wallet's live value: SOL + tokens (CoinGecko prices), perps collateral.
 
 use std::collections::HashMap;
 
@@ -9,7 +9,8 @@ use crate::clients::coingecko::{TokenMeta, TokenQuote};
 use crate::clients::solana_rpc::TokenHolding;
 use crate::repo::users::User;
 use crate::repo::wallets::Wallet;
-use crate::services::{perps, predict};
+use crate::clients::coingecko_onchain::WalletPnl;
+use crate::services::{perps, wallets};
 use crate::state::AppState;
 
 pub const SOL_MINT: &str = "So11111111111111111111111111111111111111112";
@@ -23,8 +24,15 @@ pub struct Holdings {
     pub total_usd: f64,
     /// `None` when the venue couldn't be read right now (never a guess).
     pub perps_collateral_usd: Option<f64>,
-    pub predictions_usd: Option<f64>,
+    /// CoinGecko cost-basis PnL; `None` when unavailable.
+    pub pnl: Option<PnlTotals>,
     pub tokens: Vec<TokenRow>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PnlTotals {
+    pub realized_usd: Option<f64>,
+    pub unrealized_usd: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -39,22 +47,38 @@ pub struct TokenRow {
     pub price_usd: f64,
     pub change_24h: Option<f64>,
     pub value_usd: f64,
+    pub avg_buy_usd: Option<f64>,
+    pub realized_pnl_usd: Option<f64>,
+    pub unrealized_pnl_usd: Option<f64>,
 }
 
 pub async fn load(state: &AppState, user: &User, wallet: &Wallet) -> Result<Holdings> {
-    let (tokens, perps, predictions) = tokio::join!(
+    let (tokens, perps, pnl) = tokio::join!(
         wallet_tokens(state, &wallet.address),
         perps::setup::accounts(state, user),
-        predict::positions(state, wallet),
+        wallets::pnl(state, &wallet.address),
     );
-    let tokens = tokens?;
+    let mut tokens = tokens?;
+    let pnl = pnl.inspect_err(|error| tracing::warn!("wallet pnl unavailable: {error:#}")).ok();
+    if let Some(pnl) = &pnl {
+        attach_pnl(&mut tokens, pnl);
+    }
     let perps_collateral_usd = perps.ok().map(|accounts| accounts.iter().filter_map(|a| a.equity_usd).fold(0.0, |a, b| a + b));
-    let predictions_usd = predictions.ok().map(|positions| positions.iter().map(|p| p.value_usd).fold(0.0, |a, b| a + b));
     // fold from +0.0: an empty f64 `sum` is -0.0.
     let total_usd = tokens.iter().map(|t| t.value_usd).fold(0.0, |a, b| a + b)
-        + perps_collateral_usd.unwrap_or_default()
-        + predictions_usd.unwrap_or_default();
-    Ok(Holdings { total_usd, perps_collateral_usd, predictions_usd, tokens })
+        + perps_collateral_usd.unwrap_or_default();
+    let pnl = pnl.map(|p| PnlTotals { realized_usd: p.total_realized_pnl_usd, unrealized_usd: p.total_unrealized_pnl_usd });
+    Ok(Holdings { total_usd, perps_collateral_usd, pnl, tokens })
+}
+
+fn attach_pnl(rows: &mut [TokenRow], pnl: &WalletPnl) {
+    for row in rows {
+        if let Some(stats) = pnl.token_stats.iter().find(|s| s.address == row.mint) {
+            row.avg_buy_usd = stats.average_buy_price_usd;
+            row.realized_pnl_usd = stats.realized_pnl_usd;
+            row.unrealized_pnl_usd = stats.unrealized_pnl_usd;
+        }
+    }
 }
 
 async fn wallet_tokens(state: &AppState, address: &str) -> Result<Vec<TokenRow>> {
@@ -95,6 +119,9 @@ fn token_rows(
             price_usd: quote.price_usd,
             change_24h: quote.change_24h,
             value_usd: balance * quote.price_usd,
+            avg_buy_usd: None,
+            realized_pnl_usd: None,
+            unrealized_pnl_usd: None,
         })
     };
     let mut rows: Vec<TokenRow> = tokens.iter().filter(|t| t.mint != SOL_MINT).filter_map(row).collect();

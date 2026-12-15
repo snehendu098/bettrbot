@@ -20,7 +20,7 @@ export default function History() {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="History" subtitle="Every swap, position, bet and transfer on your wallet." />
+      <PageHeader title="History" subtitle="Every swap, position and transfer on your wallet." />
       {loading ? (
         <SkeletonRows rows={8} />
       ) : error ? (

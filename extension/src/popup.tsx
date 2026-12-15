@@ -23,7 +23,6 @@ const systemTheme = (): XTheme => (matchMedia("(prefers-color-scheme: dark)").ma
 const COMMANDS = [
   ["s b BONK 0.1", "buy with SOL"],
   ["p l SOL 10 5x", "perp long"],
-  ["m y bitcoin…", "pick a market"],
 ];
 
 function Popup() {
@@ -57,7 +56,7 @@ function Popup() {
 
       <div className="flex flex-col gap-2 text-[14px] text-muted-foreground">
         <p>
-          Type <span className="font-bold text-primary">@{BOT}</span> in any post. bettr suggests tokens, perps and markets, and previews the bot’s reply before you post.
+          Type <span className="font-bold text-primary">@{BOT}</span> in any post. bettr suggests tokens and perps, and previews the bot’s reply before you post.
         </p>
         <ul className="flex flex-col gap-1.5">
           {COMMANDS.map(([cmd, what]) => (

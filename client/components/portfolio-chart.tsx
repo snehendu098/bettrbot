@@ -47,12 +47,7 @@ export function PortfolioChart() {
   const data = series.data ?? [];
 
   const total = holdings.data?.total_usd;
-  const partial = [
-    holdings.data?.perps_collateral_usd === null && "perps",
-    holdings.data?.predictions_usd === null && "predictions",
-  ]
-    .filter(Boolean)
-    .join(" and ");
+  const partial = holdings.data?.perps_collateral_usd === null ? "perps" : "";
   const first = data[0]?.v;
   const delta = total !== undefined && first !== undefined && data.length > 1 ? total - first : undefined;
   const up = (delta ?? 0) >= 0;

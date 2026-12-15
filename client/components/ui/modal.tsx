@@ -10,11 +10,13 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: string;
+  /** Element to focus on open (default: the first focusable, i.e. the close button). */
+  initialFocus?: React.RefObject<HTMLElement | null>;
   children: React.ReactNode;
 };
 
 /** Base UI dialog (focus trap, Esc, a11y) animated by motion: keepMounted + AnimatePresence lets exit play. */
-export function Modal({ open, onOpenChange, title, description, children }: Props) {
+export function Modal({ open, onOpenChange, title, description, initialFocus, children }: Props) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -33,6 +35,7 @@ export function Modal({ open, onOpenChange, title, description, children }: Prop
             />
             <Dialog.Popup
               data-lenis-prevent
+              initialFocus={initialFocus}
               render={
                 <motion.div
                   className="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm rounded-3xl border bg-card p-6 shadow-2xl outline-none"

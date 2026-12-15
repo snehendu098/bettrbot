@@ -43,6 +43,26 @@ pub async fn candles(
     Ok(Json(candles::history(&state, venue, &key.symbol, &key.interval, before).await?))
 }
 
+#[derive(Deserialize)]
+pub struct StatsQuery {
+    symbol: String,
+}
+
+/// `GET /perps/{venue}/stats?symbol=SOL`: CoinGecko funding, open interest and 24h volume.
+pub async fn stats(
+    State(state): State<AppState>,
+    caller: Caller,
+    Path(venue): Path<PerpVenue>,
+    Query(query): Query<StatsQuery>,
+) -> AppResult<Json<crate::services::perps::PerpStats>> {
+    caller.registered()?;
+    let key = chart_key(&query.symbol, "1m")?;
+    crate::services::perps::stats(&state, venue, &key.symbol)
+        .await?
+        .map(Json)
+        .ok_or(AppError::NotFound("no CoinGecko data for that market"))
+}
+
 /// `GET /perps/{venue}/stream?symbol=SOL&interval=1m`: SSE of `Tick`s (bar updates and mark
 /// prices), starting with the newest known ones. A client that falls behind is disconnected and
 /// should refetch history on reconnect.

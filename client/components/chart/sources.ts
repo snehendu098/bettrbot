@@ -2,26 +2,8 @@
 import { api, type GetToken, type PerpVenue } from "@/lib/api";
 import { SERVER_URL } from "@/lib/config";
 
-import { centsFine } from "@/lib/format";
-
-import { noBar, sseMessages, type StreamEvent } from "./candles";
+import { sseMessages, type StreamEvent } from "./candles";
 import type { CandleSource } from "./provider";
-
-/** Prediction market: history only; a No position charts the No price (1 − Yes). */
-export function predictSource(getToken: GetToken, marketId: string, outcome: "yes" | "no"): CandleSource {
-  return {
-    key: `${marketId}-${outcome}`,
-    intervals: ["5m", "1h", "1d"],
-    initial: "1h",
-    format: centsFine,
-    history: async (interval, before) => {
-      // No paging: the server sends its whole window; Vela asks for older pages with `before`.
-      if (before) return [];
-      const bars = await api.predictCandles(getToken, marketId, interval);
-      return outcome === "no" ? bars.map(noBar) : bars;
-    },
-  };
-}
 
 export function perpSource(getToken: GetToken, venue: PerpVenue, symbol: string): CandleSource {
   return {

@@ -374,7 +374,6 @@ dependencies = [
  "base64 0.23.1",
  "bs58",
  "chrono",
- "desk-jup-predict",
  "desk-model",
  "desk-pacifica",
  "desk-phoenix",
@@ -1050,26 +1049,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "desk-jup-predict"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "bs58",
- "desk-model",
- "desk-polymarket",
- "ed25519-dalek 2.2.0",
- "futures-util",
- "reqwest 0.12.28",
- "rust_decimal",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite",
- "tracing",
-]
-
-[[package]]
 name = "desk-model"
 version = "0.1.0"
 dependencies = [
@@ -1130,20 +1109,6 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "wincode",
-]
-
-[[package]]
-name = "desk-polymarket"
-version = "0.1.0"
-dependencies = [
- "desk-model",
- "futures-util",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite",
- "tracing",
 ]
 
 [[package]]

@@ -35,7 +35,6 @@ pub struct AppState {
     /// Live Phoenix bars and marks for open charts (one shared upstream socket).
     pub feed: Arc<crate::services::perps::feed::Feed>,
     pub cache: crate::services::cache::Cache,
-    pub predict: Arc<desk_jup_predict::JupPredict>,
     /// Per-user change hints for open `/events` streams (fed by `bus::ui::listen` in the API).
     pub ui_events: tokio::sync::broadcast::Sender<crate::bus::ui::UiEvent>,
     /// Flips to true on shutdown so long-lived streams end.
@@ -66,10 +65,6 @@ impl AppState {
             jupiter: JupiterClient::new(config.jupiter_api_key.clone()),
             rpc: SolanaRpc::new(&config.solana_rpc_url),
             venues,
-            predict: Arc::new(desk_jup_predict::JupPredict::new(desk_jup_predict::Config {
-                api_key: config.jupiter_api_key.clone(),
-                ..desk_jup_predict::Config::new(&config.solana_rpc_url)
-            })),
             bus: Publisher::new(redis.clone()),
             ui_events: tokio::sync::broadcast::channel(UI_EVENT_BUFFER).0,
             stopping: crate::shutdown::watch(),

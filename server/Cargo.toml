@@ -15,7 +15,6 @@ axum = "0.8.9"
 base64 = "0.23.1"
 bs58 = "0.5.1"
 chrono = { version = "0.4.46", features = ["serde"] }
-desk-jup-predict = { version = "0.1.0", path = "crates/jup-predict" }
 desk-model = { version = "0.1.0", path = "crates/model" }
 desk-pacifica = { version = "0.1.0", path = "crates/pacifica" }
 desk-phoenix = { version = "0.1.0", path = "crates/phoenix" }

@@ -1,7 +1,6 @@
 // Static protocol assets (names + logos). Venue keys match the server's `venue` field.
 export const VENUES = {
   jupiter: { name: "Jupiter", logo: "/dex/jupiter.jpg" },
-  jupiter_predict: { name: "Jupiter Predict", logo: "/dex/jupiter.jpg" },
   meteora: { name: "Meteora", logo: "/dex/meteora.jpg" },
   orca: { name: "Orca", logo: "/dex/orca.jpg" },
   raydium: { name: "Raydium", logo: "/dex/raydium.jpg" },

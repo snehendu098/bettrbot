@@ -80,6 +80,7 @@ pub struct Market {
     pub pool: Option<Pool>,
     pub sol_usd: Decimal,
     pub token_usd: Decimal,
+    pub signals: safety::Signals,
     pub verdict: Verdict,
 }
 
@@ -295,7 +296,34 @@ pub async fn coingecko_checks(state: &AppState, user_id: Uuid, token: &TokenRef)
     let mint = resolve_mint(state, token).await.ok()?;
     let market = load_market(state, &mint, preset).await.ok()?;
     let price = market.token_usd.to_f64();
-    Some(safety::checks(&market.info, market.pool.as_ref(), price, &market.verdict, chrono::Utc::now()))
+    Some(safety::checks(&market.info, market.pool.as_ref(), &market.signals, price, &market.verdict, chrono::Utc::now()))
+}
+
+const SIGNALS_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Holder concentration, holder trend and top-trader exits from CoinGecko, cached. Each
+/// part is best-effort: missing data never blocks a trade.
+async fn holder_signals(state: &AppState, mint: &str) -> safety::Signals {
+    let (cg, mint_owned) = (state.coingecko.clone(), mint.to_owned());
+    let fetched = state
+        .cache
+        .get_or_fetch(&state.redis, &format!("signals:{mint}"), SIGNALS_TTL, move || async move {
+            let (holders, counts, traders) = tokio::join!(
+                cg.top_holders(&mint_owned, 20),
+                cg.holders_week(&mint_owned),
+                cg.top_traders(&mint_owned, 10)
+            );
+            Ok(safety::Signals {
+                largest_holder_pct: holders.ok().as_deref().and_then(safety::largest_holder_pct),
+                holders_change_7d_pct: counts.ok().as_deref().and_then(safety::holders_change_pct),
+                top_traders_exited: traders.ok().as_deref().and_then(safety::traders_exited),
+            })
+        })
+        .await;
+    fetched.unwrap_or_else(|error| {
+        tracing::warn!(mint, "holder signals unavailable: {error:#}");
+        safety::Signals::default()
+    })
 }
 
 async fn load_market(state: &AppState, mint: &str, preset: Preset) -> Result<Market, SpotError> {
@@ -306,18 +334,19 @@ async fn load_market(state: &AppState, mint: &str, preset: Preset) -> Result<Mar
         .map_err(|_| SpotError::TokenNotFound(mint.to_owned()))?;
     // Replies add their own `$`; some onchain symbols already carry one ($WIF).
     info.symbol = info.symbol.trim_start_matches('$').to_owned();
-    let (pools, sol_usd, token_usd) = tokio::try_join!(
-        cg.token_pools(mint),
-        cg.sol_price_usd(),
-        cg.token_price_usd(mint)
-    )?;
+    let (market, signals) = tokio::join!(
+        async { tokio::try_join!(cg.token_pools(mint), cg.sol_price_usd(), cg.token_price_usd(mint)) },
+        holder_signals(state, mint)
+    );
+    let (pools, sol_usd, token_usd) = market?;
     let pool = pools.into_iter().max_by_key(|pool| pool.reserve_usd);
-    let verdict = safety::evaluate(&info, pool.as_ref(), preset, chrono::Utc::now());
+    let verdict = safety::evaluate(&info, pool.as_ref(), &signals, preset, chrono::Utc::now());
     Ok(Market {
         info,
         pool,
         sol_usd,
         token_usd,
+        signals,
         verdict,
     })
 }

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 
+import { CoinGeckoAttribution } from "@/components/coingecko-attribution";
 import { SearchDialog } from "@/components/docs/search-dialog";
 import { SoonBadge } from "@/components/docs/soon-badge";
 import { Logo } from "@/components/logo";
@@ -103,22 +104,25 @@ export function AppSidebar() {
             <NavGroup key={group.title} group={group} pathname={pathname} />
           ))}
         </SidebarContent>
-        <SidebarFooter className="flex-row items-center justify-between p-3">
-          <nav className="flex flex-col gap-1 text-sm">
-            {LINKS.map(({ label, href }) => (
-              <a
-                key={href}
-                href={href}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
-              >
-                {label}
-                <ArrowUpRight className="size-3.5" aria-hidden />
-              </a>
-            ))}
-          </nav>
-          <ThemeToggle />
+        <SidebarFooter className="gap-3 p-3">
+          <CoinGeckoAttribution />
+          <div className="flex items-end justify-between">
+            <nav className="flex flex-col gap-1 text-sm">
+              {LINKS.map(({ label, href }) => (
+                <a
+                  key={href}
+                  href={href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                >
+                  {label}
+                  <ArrowUpRight className="size-3.5" aria-hidden />
+                </a>
+              ))}
+            </nav>
+            <ThemeToggle />
+          </div>
         </SidebarFooter>
       </Sidebar>
       {/* Outside the sidebar: on phones the sidebar is an unmounted sheet, and ⌘K must still work. */}
