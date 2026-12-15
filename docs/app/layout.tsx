@@ -15,6 +15,7 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://docs.bettrbot.xyz"),
   title: { default: "bettr Docs", template: "%s · bettr Docs" },
   description: "Trade Solana from your X timeline by tagging @bettrbot0. Commands, limits and safety.",
 };

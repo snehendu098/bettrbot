@@ -16,6 +16,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://app.bettrbot.xyz"),
   title: "Bettr",
   description: "Trade from your X posts by tagging @bettrbot0",
 };
