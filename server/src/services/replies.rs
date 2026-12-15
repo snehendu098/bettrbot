@@ -8,7 +8,9 @@ use crate::services::perps::{self, PerpError};
 use crate::services::spot::{Receipt, SpotError};
 
 const MAX_CHARS: usize = 280;
-const ATTRIBUTION: &str = "Data: CoinGecko";
+/// Explorer link for a confirmed transaction; X counts any link as 23 characters.
+const TX_URL: &str = "https://solscan.io/tx/";
+const LINK_CHARS: usize = 24; // newline + t.co length
 const MAX_REASONS: usize = 3;
 
 pub fn receipt(receipt: &Receipt) -> String {
@@ -29,11 +31,7 @@ pub fn receipt(receipt: &Receipt) -> String {
         info.symbol
     );
     let pool = if quote.route.pinned { ", top pool" } else { "" };
-    let signature: String = receipt.signature.chars().take(8).collect();
-    clip(format!(
-        "{trade} via {}{pool}. Tx {signature}…\n{ATTRIBUTION}",
-        quote.route.provider.name()
-    ))
+    with_tx(format!("{trade} via {}{pool}.", quote.route.provider.name()), &receipt.signature)
 }
 
 /// What a spot trade would do, for dry runs.
@@ -58,7 +56,7 @@ pub fn spot_error(error: &SpotError) -> String {
                 .map(String::as_str)
                 .collect();
             clip(format!(
-                "Didn't trade ${symbol}: {}.\n{ATTRIBUTION}",
+                "Didn't trade ${symbol}: {}.",
                 shown.join("; ")
             ))
         }
@@ -116,9 +114,10 @@ pub fn perp_receipt(receipt: &perps::Receipt) -> String {
         }
         _ => format!("Closed {size} ${symbol} {side}{at} on {venue}."),
     };
-    let tx: String = receipt.signature.iter().flat_map(|s| s.chars().take(8)).collect();
-    let tx = if tx.is_empty() { String::new() } else { format!(" Tx {tx}…") };
-    clip(format!("{trade}{tx}\n{ATTRIBUTION}"))
+    match &receipt.signature {
+        Some(signature) => with_tx(trade, signature),
+        None => clip(trade),
+    }
 }
 
 fn exits_sentence(exits: crate::services::intent::Exits) -> String {
@@ -131,7 +130,7 @@ pub fn perp_error(error: &PerpError) -> String {
         PerpError::Account(error) => spot_error(error),
         PerpError::Blocked { symbol, reasons } => {
             let shown: Vec<&str> = reasons.iter().take(MAX_REASONS).map(String::as_str).collect();
-            clip(format!("Didn't open ${symbol}: {}.\n{ATTRIBUTION}", shown.join("; ")))
+            clip(format!("Didn't open ${symbol}: {}.", shown.join("; ")))
         }
         PerpError::Internal(_) | PerpError::Venue(VenueError::Venue(_)) => {
             "Didn't trade: the venue didn't take the order. Try again in a minute.".into()
@@ -151,10 +150,17 @@ fn to_units(raw: Decimal, decimals: u8) -> Decimal {
     (raw / Decimal::from(10u64.pow(decimals.into()))).normalize()
 }
 
-/// Adds a sentence before the attribution line.
+/// `body`, clipped to leave room for the tx link on its own line.
+fn with_tx(body: String, signature: &str) -> String {
+    format!("{}\n{TX_URL}{signature}", clip_to(body, MAX_CHARS - LINK_CHARS))
+}
+
+/// Adds a sentence after the body, keeping a trailing tx link last.
 pub fn with_note(reply: &str, note: &str) -> String {
     match reply.rsplit_once('\n') {
-        Some((body, last)) if last == ATTRIBUTION => clip(format!("{body} {note}\n{ATTRIBUTION}")),
+        Some((body, link)) if link.starts_with(TX_URL) => {
+            format!("{}\n{link}", clip_to(format!("{body} {note}"), MAX_CHARS - LINK_CHARS))
+        }
         _ => clip(format!("{reply} {note}")),
     }
 }
@@ -229,8 +235,19 @@ mod tests {
         for (action, expected) in cases {
             let text = perp_receipt(&perp_receipt_for(action, false));
             assert!(text.starts_with(expected), "{text}");
-            assert!(!text.contains("http"));
+            assert!(text.ends_with("\nhttps://solscan.io/tx/5xKqAbcdefgh"), "{text}");
         }
+    }
+
+    #[test]
+    fn note_goes_before_tx_link_and_long_text_keeps_link_whole() {
+        let sig = "5".repeat(88);
+        let reply = with_tx("Bought 1 $X for 0.1 SOL.".into(), &sig);
+        let noted = with_note(&reply, "DCA 1/5.");
+        assert_eq!(noted, format!("Bought 1 $X for 0.1 SOL. DCA 1/5.\n{TX_URL}{sig}"));
+        let long = with_note(&reply, &"y".repeat(400));
+        assert!(long.ends_with(&format!("\n{TX_URL}{sig}")));
+        assert_eq!(long.split('\n').next().unwrap().chars().count(), MAX_CHARS - LINK_CHARS);
     }
 
     #[test]

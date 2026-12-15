@@ -212,8 +212,6 @@ impl XClient {
         parse(res).await
     }
 
-    /// Posts `text` as the bot, replying to `in_reply_to`. Replies must not contain URLs:
-    /// X bills posts with links at a much higher rate.
     /// One post with its author and the post it replies to.
     pub async fn tweet(&self, token: &str, id: &str) -> Result<Tweet> {
         let res = self

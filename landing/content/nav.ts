@@ -1,4 +1,4 @@
-import { APP_URL, docs, EXTENSION_URL } from "./links";
+import { APP_URL, BOT_HANDLE, docs, EXTENSION_URL, X_URL } from "./links";
 import { VENUES } from "./venues";
 
 export type NavItem = {
@@ -44,6 +44,7 @@ export const NAV_MENUS: NavMenu[] = [
     groups: [
       {
         items: [
+          { name: "X bot", desc: `Tag @${BOT_HANDLE} in a post to trade from your timeline.`, href: X_URL, colors: PINK },
           { name: "Web app", desc: "Portfolio, trades, rules and open orders in one place.", href: APP_URL, colors: YELLOW },
           { name: "Extension", desc: "Autocomplete and live previews for trade posts on x.com.", href: EXTENSION_URL, colors: BLUE },
         ],

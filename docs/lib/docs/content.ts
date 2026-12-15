@@ -52,7 +52,7 @@ export const PAGES: DocPage[] = [
           [
             "`p` perps",
             "`l` long · `s` short · `c` close · `x` cancel · `t` TP/SL",
-            "Phoenix and Pacifica, best price picked",
+            "Phoenix",
           ],
           ["`d` DCA", "`b` start · `x` stop", "Spot, split over time"],
           ["`copy`", "reply to a bettr trade", "Your wallet, your rules"],
@@ -105,7 +105,7 @@ export const PAGES: DocPage[] = [
       { p: "Post or reply on X with a mention and a command:" },
       { code: `${BOT} s b BONK 0.01` },
       {
-        p: "The bot replies in the thread with the fill and a Solscan link. Every invocation, even a rejected one, shows up under **Invocations** in the web app.",
+        p: "The bot replies in the thread with the fill. The last line is the transaction link, `https://solscan.io/tx/<signature>`. Every invocation, even a rejected one, shows up under **Invocations** in the web app.",
       },
       {
         note: "Tip: the bettr extension builds commands in the X composer, autocompletes tokens, and estimates the trade before you post. [Install it](/extension).",
@@ -288,7 +288,7 @@ export const PAGES: DocPage[] = [
     slug: "perps",
     group: "Commands",
     title: "Perps",
-    lead: "Leveraged longs and shorts on Phoenix and Pacifica.",
+    lead: "Leveraged longs and shorts on Phoenix.",
     body: [
       { h: "Open a position" },
       { code: `${BOT} p l|s <coin> <usd margin> <lev>x [options]` },
@@ -319,17 +319,13 @@ export const PAGES: DocPage[] = [
             "`ts<n>%`",
             "Trailing stop: close once the mark retraces `<n>%` from its best. Under 50%",
           ],
-          [
-            "`pac` · `phx`",
-            "Force Pacifica or Phoenix. Left out, the bot picks the best price",
-          ],
         ],
       },
       {
         p: "A percent exit is measured from entry: the limit price for a limit open, the position's entry for `p t`. The sign is optional, a take profit is always a gain and a stop loss always a loss. It must be under 100%.",
       },
       {
-        code: `${BOT} p l SOL $10 5x lim120\n${BOT} p l SOL $10 5x tp180 sl140\n${BOT} p l SOL $10 5x tp+20% sl-10%\n${BOT} p l SOL $10 5x ts3%\n${BOT} p s ETH $20 2x lim4200 tp3800 sl4400 pac`,
+        code: `${BOT} p l SOL $10 5x lim120\n${BOT} p l SOL $10 5x tp180 sl140\n${BOT} p l SOL $10 5x tp+20% sl-10%\n${BOT} p l SOL $10 5x ts3%\n${BOT} p s ETH $20 2x lim4200 tp3800 sl4400`,
       },
       {
         note: "Trailing stops are checked about every 15 seconds, so a fast move can slip a few percent past the trail.",
@@ -339,7 +335,7 @@ export const PAGES: DocPage[] = [
         code: `${BOT} p c SOL            # close all\n${BOT} p c SOL 50%        # close half\n${BOT} p t SOL tp190 sl150 # set or move TP/SL\n${BOT} p t SOL tp+15%      # TP 15% above entry\n${BOT} p x SOL            # cancel resting orders`,
       },
       {
-        p: "Closing is reduce-only at market. `p t` needs at least one of `tp` or `sl`. `p x` cancels resting orders on the first venue that has any. Cancels and TP/SL changes are free.",
+        p: "Closing is reduce-only at market. `p t` needs at least one of `tp` or `sl`. `p x` cancels your resting orders. Cancels and TP/SL changes are free.",
       },
       {
         p: "In the web app, the perp panel also shows each market's **funding rate**, **open interest** and **24h volume** from CoinGecko.",
@@ -656,7 +652,7 @@ export const PAGES: DocPage[] = [
     lead: "Every command the bot reads today, on one page.",
     body: [
       {
-        code: `s b <token>|this <sol>|$<usd> [lim<price>|mc<cap>] [tp<price>] [sl<price>] [slip<n>%]\ns s <token>|this <amount>|<n>%|all [slip<n>%]\ns x <token>\n\np l|s <coin> <usd> <lev>x [lim<price>] [tp<exit>] [sl<exit>] [ts<n>%] [pac|phx]\np c <coin> [<n>%] [pac|phx]\np t <coin> [tp<exit>] [sl<exit>] [pac|phx]\np x <coin> [pac|phx]\n\nd b <token> <sol total> <buys> <every>\nd x <token>\n\ncopy [<n>x|$<usd>]\n\nbal · pos · pnl · orders · help`,
+        code: `s b <token>|this <sol>|$<usd> [lim<price>|mc<cap>] [tp<price>] [sl<price>] [slip<n>%]\ns s <token>|this <amount>|<n>%|all [slip<n>%]\ns x <token>\n\np l|s <coin> <usd> <lev>x [lim<price>] [tp<exit>] [sl<exit>] [ts<n>%] [phx]\np c <coin> [<n>%] [phx]\np t <coin> [tp<exit>] [sl<exit>] [phx]\np x <coin> [phx]\n\nd b <token> <sol total> <buys> <every>\nd x <token>\n\ncopy [<n>x|$<usd>]\n\nbal · pos · pnl · orders · help`,
       },
       {
         note: "`this`, `s x`, `d b`, `d x` and `copy` run from X only. Spot and perp trades also run from the web app.",
@@ -688,7 +684,7 @@ export const PAGES: DocPage[] = [
           ["DCA", "2 to 48 buys, every 5m to 7d"],
           ["Copy size", "`0.1x` to `10x`, or `$<usd>`"],
           ["Options", "Prefixed words, any order, each at most once"],
-          ["Venue", "`pac` / `pacifica` or `phx` / `phoenix`"],
+          ["Venue", "`phx` / `phoenix`"],
         ],
       },
     ],
@@ -741,7 +737,7 @@ export const PAGES: DocPage[] = [
             "Letters and digits only",
           ],
           ["leverage must look like 3x (1x to 100x)", "Add the `x`"],
-          ["venue must be pac or phx", "Or leave the venue out"],
+          ["venue must be phx", "Or leave the venue out"],
           ["percent must be above 0% and at most 100%", "Use `1%` to `100%`"],
           [
             "slippage must be above 0% and at most 50%",

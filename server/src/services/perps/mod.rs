@@ -37,7 +37,7 @@ pub enum PerpError {
     Account(#[from] SpotError),
     #[error("set up perps in the app first")]
     NoVenue,
-    #[error("Coingecko doesn't list {0} perps on Pacifica or Phoenix")]
+    #[error("Coingecko doesn't list {0} perps on Phoenix")]
     UnknownSymbol(String),
     #[error("blocked")]
     Blocked { symbol: String, reasons: Vec<String> },

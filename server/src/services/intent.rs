@@ -232,7 +232,7 @@ pub enum ParseError {
     BadPerpSyntax,
     #[error("leverage must look like 3x (1x to 100x)")]
     BadLeverage,
-    #[error("venue must be pac or phx")]
+    #[error("venue must be phx")]
     BadVenue,
     #[error("percent must be above 0% and at most 100%")]
     BadPercent,

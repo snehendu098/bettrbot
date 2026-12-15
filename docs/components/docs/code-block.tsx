@@ -3,7 +3,7 @@ import { CopyButton } from "./copy-button";
 // Light-touch highlighting for bot commands; code blocks stay dark in both themes.
 const COMMENT = /\s+#\s.*$/;
 const SPACES = /(\s+)/;
-const OPTION = /^(lim|tp|sl|mc|slip|ts)[\d<+\-.]|^(pac|phx|pacifica|phoenix)$/i;
+const OPTION = /^(lim|tp|sl|mc|slip|ts)[\d<+\-.]|^(phx|phoenix)$/i;
 const NUMBER = /^[$+\-]?\d[\d.,]*[%xkmbhd]?$|^\$</i;
 const VERB = /^[a-z|]{1,3}$/i;
 const PLACEHOLDER = /^[<[…]/;
