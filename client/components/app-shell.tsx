@@ -9,7 +9,7 @@ import { cn } from "cn";
 
 import { AccountMenu } from "@/components/account-menu";
 import { Logo } from "@/components/logo";
-import { Onboarding, RulesForm, useOnboarding } from "@/components/onboarding/onboarding";
+import { BotSignerForm, Onboarding, RulesForm, useOnboarding } from "@/components/onboarding/onboarding";
 import { Modal } from "@/components/ui/modal";
 import { useAccount } from "@/hooks/use-account";
 import { SOL_MINT } from "@/lib/api";
@@ -29,6 +29,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { logout } = useLogout();
   const pathname = usePathname();
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [botOpen, setBotOpen] = useState(false);
   const { rules, save, holdings } = onboarding;
 
   // Always render children: Next drops segments a layout omits (instant-navigation validation).
@@ -72,6 +73,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               wallet={account?.wallet_address ?? undefined}
               onLogout={logout}
               onEditRules={rules ? () => setRulesOpen(true) : undefined}
+              botOn={account?.bot_signer_enabled}
+              onEditBot={account?.wallet_address ? () => setBotOpen(true) : undefined}
             />
           </div>
         </nav>
@@ -89,6 +92,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           />
         </Modal>
       )}
+      <Modal open={botOpen} onOpenChange={setBotOpen} title="Bettr bot" description="Lets the bot sign trades from your tweets.">
+        <BotSignerForm key={String(botOpen)} state={onboarding} onDone={() => setBotOpen(false)} />
+      </Modal>
       <main hidden={!isIn} className="mx-auto w-full max-w-6xl px-4 py-8">
         {children}
       </main>

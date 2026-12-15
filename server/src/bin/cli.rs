@@ -105,15 +105,14 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        ["swap-quote", username, from, amount] => {
+        ["swap-quote", username, from, to, amount] => {
             let state = connect(config).await?;
             let user_id = users::find_id_by_x_username(&state.db, username.trim_start_matches('@'))
                 .await?
                 .context("no user with that X username has logged in")?;
             let wallet = bettr::repo::wallets::find_by_user(&state.db, user_id).await?.context("no wallet")?;
-            let from = serde_json::from_value(serde_json::json!(from.to_uppercase()))?;
-            match bettr::services::swap::build(&state, &wallet.address, from, amount.parse()?).await {
-                Ok(q) => println!("{} {:?} -> {} {:?} (min {}), tx {} bytes, unsigned", q.in_amount, q.from, q.out_amount, q.to, q.min_out, q.transaction.len()),
+            match bettr::services::swap::build(&state, &wallet.address, from, to, amount.parse()?).await {
+                Ok(q) => println!("{} {} -> {} {} (min {}), tx {} bytes, unsigned", q.in_amount, q.from_mint, q.out_amount, q.to_mint, q.min_out, q.transaction.len()),
                 Err(e) => println!("refused: {e}"),
             }
             Ok(())
@@ -156,6 +155,15 @@ async fn main() -> Result<()> {
                     Err(e) => println!("{e:#}"),
                 }
             }
+            Ok(())
+        }
+        ["predict-chart", market_id, interval] => {
+            use desk_model::Venue;
+            let state = connect(config).await?;
+            let to = chrono::Utc::now().timestamp();
+            let step = bettr::services::perps::candles::interval_secs(interval).context("bad interval")?;
+            let bars = state.predict.candles(market_id, interval, to - 300 * step, to).await?;
+            println!("{} bars, first {:?}, last {:?}", bars.len(), bars.first(), bars.last());
             Ok(())
         }
         ["chart", symbol, interval] => chart(&connect(config).await?, symbol, interval).await,

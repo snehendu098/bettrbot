@@ -2,12 +2,10 @@
 
 import { usePrivy } from "@privy-io/react-auth";
 import { ArrowLeftRight, ArrowUpRight, AtSign, Globe, MessageCircle, Send } from "lucide-react";
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { cn } from "cn";
 
 import { TokenLogo } from "@/components/asset-avatar";
-import { CandleChart } from "@/components/chart/candle-chart";
-import { poolSource } from "@/components/chart/sources";
 import { CoinGeckoAttribution, GeckoTerminalAttribution } from "@/components/coingecko";
 import type { TradeIntent } from "@/components/confirm-trade";
 import { Button } from "@/components/ui/button";
@@ -39,7 +37,6 @@ const TICK: Record<TokenRange, Intl.DateTimeFormatOptions> = {
   "1W": { weekday: "short" },
   "1M": { month: "short", day: "numeric" },
 };
-const SWAPPABLE = new Set(["SOL", "USDC"]);
 const CACHE_MS = 60_000;
 
 // ---- data: per mint+range, 60 s client cache ----
@@ -117,7 +114,8 @@ const Block = ({ className }: { className?: string }) => <div className={cn("ani
 type Props = {
   target: TokenSheetTarget | null;
   onClose: () => void;
-  onSwap?: (symbol: "SOL" | "USDC") => void;
+  /** Opens the swap dialog with this token (by mint) as "From". */
+  onSwap?: (mint: string) => void;
   /** Buy/sell through the bot (ConfirmTrade). */
   onTrade?: (intent: TradeIntent) => void;
 };
@@ -131,9 +129,6 @@ export function TokenSheet({ target: open, onClose, onSwap, onTrade }: Props) {
   const [more, setMore] = useState(false);
   const phone = usePhone();
   const { data, error, loading, retry } = useTokenDetails(target?.mint ?? null, range);
-  const { getAccessToken } = usePrivy();
-  const pool = data?.pool;
-  const candles = useMemo(() => (pool ? poolSource(getAccessToken, pool) : null), [getAccessToken, pool]);
 
   const symbol = (data?.symbol ?? target?.symbol ?? "").toUpperCase();
   const name = data?.name ?? target?.name ?? symbol;
@@ -199,10 +194,7 @@ export function TokenSheet({ target: open, onClose, onSwap, onTrade }: Props) {
               </p>
             ) : (
               <>
-                {/* Chart: candles from the top pool when there is one, else the price line */}
-                {candles ? (
-                  <CandleChart key={candles.key} source={candles} />
-                ) : (
+                {/* Chart */}
                 <div className="flex flex-col gap-3">
                   <div className="h-44">
                     {loading ? (
@@ -229,7 +221,6 @@ export function TokenSheet({ target: open, onClose, onSwap, onTrade }: Props) {
                     ))}
                   </div>
                 </div>
-                )}
 
                 {/* Stats */}
                 {loading ? (
@@ -299,8 +290,9 @@ export function TokenSheet({ target: open, onClose, onSwap, onTrade }: Props) {
 
             {/* Actions */}
             <div className="flex gap-2">
-              {onSwap && SWAPPABLE.has(symbol) && (
-                <Button variant="outline" className="h-11 flex-1 cursor-pointer rounded-xl" onClick={() => onSwap(symbol as "SOL" | "USDC")}>
+              {/* Any wallet token swaps; the Phoenix USDC row has no wallet balance. */}
+              {onSwap && (target.balance ?? 0) > 0 && (
+                <Button variant="outline" className="h-11 flex-1 cursor-pointer rounded-xl" onClick={() => onSwap(target.mint)}>
                   <ArrowLeftRight /> Swap
                 </Button>
               )}

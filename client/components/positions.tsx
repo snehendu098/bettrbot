@@ -12,7 +12,7 @@ import { TokenSheet, type TokenSheetTarget } from "@/components/token-sheet";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Name, Table, td } from "@/components/ui/table";
-import { Cmd, Empty, ErrorState, SkeletonRows } from "@/components/ui/states";
+import { Cmd, Empty, ErrorState, MoreButton, SkeletonRows } from "@/components/ui/states";
 import { useHoldings, usePerpAccounts, usePredictPositions } from "@/hooks/use-data";
 import { type Holding, type PerpAccount, type PredictPosition, USDC_MINT } from "@/lib/api";
 import { BOT_USERNAME } from "@/lib/config";
@@ -40,79 +40,92 @@ const rowProps = (open: () => void, label: string) => ({
 /** USDC held as perp collateral, per active venue, shown like a spot row. */
 const venueUsdc = (accounts: PerpAccount[]) => accounts.filter((a) => a.status === "active" && a.equity_usd !== null);
 
-function SpotTable({ tokens, venues, onOpen }: { tokens: Holding[]; venues: PerpAccount[]; onOpen: (t: TokenSheetTarget) => void }) {
+/** Rows shown before "View more". */
+const ROW_LIMIT = 4;
+/** Spot rows: wallet tokens plus USDC held on perp venues. */
+const spotCount = (tokens: Holding[], venues: PerpAccount[]) => tokens.length + venues.length;
+
+type SpotTableProps = { tokens: Holding[]; venues: PerpAccount[]; onOpen: (t: TokenSheetTarget) => void; limit?: number };
+
+function SpotTable({ tokens, venues, onOpen, limit }: SpotTableProps) {
   if (!tokens.length && !venues.length)
     return <Empty title="No tokens yet" hint="Deposit SOL or USDC to your bettr wallet to start trading." />;
   const usdc = tokens.find((t) => t.mint === USDC_MINT);
-  return (
-    <Table head={["Token", "Price", "Balance", "Value"]}>
-      {tokens.map((t, i) => (
-        <motion.tr
-          key={t.mint}
-          {...rowIn(i)}
-          {...rowProps(
-            () =>
-              onOpen({ mint: t.mint, symbol: t.symbol, name: t.name, image: t.image, balance: t.balance, position: `You hold ${amount(t.balance)} ${t.symbol} ≈ ${usd(t.value_usd)}` }),
-            `${t.name} details`,
-          )}
-        >
-          <td>
-            <div className="flex items-center gap-3">
-              <AssetAvatar tokens={[t]} />
-              <Name title={t.name} detail={t.symbol} />
-            </div>
-          </td>
-          <td>
-            {usd(t.price_usd)}
-            {t.change_24h !== null && (
-              <p className={cn("text-xs", tone(t.change_24h))}>
-                {t.change_24h >= 0 ? "+" : ""}
-                {t.change_24h.toFixed(1)}%
-              </p>
-            )}
-          </td>
-          <td>
-            {amount(t.balance)} {t.symbol}
-          </td>
-          <td className="font-medium">{usd(t.value_usd)}</td>
-        </motion.tr>
-      ))}
-      {venues.map((a, i) => {
-        const name = `USDC on ${venueOf(a.venue)?.name ?? a.venue}`;
-        const equity = a.equity_usd!;
-        return (
-          <motion.tr
-            key={a.venue}
-            {...rowIn(tokens.length + i)}
-            {...rowProps(
-              () =>
-                onOpen({
-                  mint: USDC_MINT,
-                  symbol: "USDC",
-                  name: "USD Coin",
-                  image: usdc?.image,
-                  position: `${amount(equity)} USDC on ${venueOf(a.venue)?.name ?? a.venue} ≈ ${usd(equity)}${a.available_usd !== null ? ` · available ${usd(a.available_usd)}` : ""}`,
-                }),
-              `${name} details`,
-            )}
-          >
-            <td>
-              <div className="flex items-center gap-3">
-                <AssetAvatar tokens={[{ symbol: "USDC", image: usdc?.image }]} venue={a.venue} />
-                <Name title={name} detail="Perp collateral" />
-              </div>
-            </td>
-            <td>{usdc ? usd(usdc.price_usd) : ""}</td>
-            <td>
-              {amount(equity)} USDC
-              {a.available_usd !== null && <p className="text-xs text-muted-foreground">available {usd(a.available_usd)}</p>}
-            </td>
-            <td className="font-medium">{usd(equity)}</td>
-          </motion.tr>
-        );
-      })}
-    </Table>
+
+  const tokenRow = (t: Holding, i: number) => (
+    <motion.tr
+      key={t.mint}
+      {...rowIn(i)}
+      {...rowProps(
+        () =>
+          onOpen({ mint: t.mint, symbol: t.symbol, name: t.name, image: t.image, balance: t.balance, position: `You hold ${amount(t.balance)} ${t.symbol} ≈ ${usd(t.value_usd)}` }),
+        `${t.name} details`,
+      )}
+    >
+      <td>
+        <div className="flex items-center gap-3">
+          <AssetAvatar tokens={[t]} />
+          <Name title={t.name} detail={t.symbol} />
+        </div>
+      </td>
+      <td>
+        {usd(t.price_usd)}
+        {t.change_24h !== null && (
+          <p className={cn("text-xs", tone(t.change_24h))}>
+            {t.change_24h >= 0 ? "+" : ""}
+            {t.change_24h.toFixed(1)}%
+          </p>
+        )}
+      </td>
+      <td>
+        {amount(t.balance)} {t.symbol}
+      </td>
+      <td className="font-medium">{usd(t.value_usd)}</td>
+    </motion.tr>
   );
+
+  const venueRow = (a: PerpAccount, i: number) => {
+    const name = `USDC on ${venueOf(a.venue)?.name ?? a.venue}`;
+    const equity = a.equity_usd!;
+    return (
+      <motion.tr
+        key={a.venue}
+        {...rowIn(i)}
+        {...rowProps(
+          () =>
+            onOpen({
+              mint: USDC_MINT,
+              symbol: "USDC",
+              name: "USD Coin",
+              image: usdc?.image,
+              position: `${amount(equity)} USDC on ${venueOf(a.venue)?.name ?? a.venue} ≈ ${usd(equity)}${a.available_usd !== null ? ` · available ${usd(a.available_usd)}` : ""}`,
+            }),
+          `${name} details`,
+        )}
+      >
+        <td>
+          <div className="flex items-center gap-3">
+            <AssetAvatar tokens={[{ symbol: "USDC", image: usdc?.image }]} venue={a.venue} />
+            <Name title={name} detail="Perp collateral" />
+          </div>
+        </td>
+        <td>{usdc ? usd(usdc.price_usd) : ""}</td>
+        <td>
+          {amount(equity)} USDC
+          {a.available_usd !== null && <p className="text-xs text-muted-foreground">available {usd(a.available_usd)}</p>}
+        </td>
+        <td className="font-medium">{usd(equity)}</td>
+      </motion.tr>
+    );
+  };
+
+  const rows = [
+    ...tokens.map((t) => ({ value: t.value_usd, render: (i: number) => tokenRow(t, i) })),
+    ...venues.map((a) => ({ value: a.equity_usd!, render: (i: number) => venueRow(a, i) })),
+  ]
+    .sort((a, b) => b.value - a.value)
+    .slice(0, limit);
+  return <Table head={["Token", "Price", "Balance", "Value"]}>{rows.map((r, i) => r.render(i))}</Table>;
 }
 
 /** USDC margin per venue, above the positions: what the bot can trade perps with. */
@@ -158,8 +171,18 @@ function Collateral({ accounts, onSetupPhoenix, onTrade }: { accounts: PerpAccou
   );
 }
 
-function PerpsTable({ accounts, onSetupPhoenix, onOpen }: { accounts: PerpAccount[]; onSetupPhoenix?: () => void; onOpen: (t: PerpSheetTarget) => void }) {
-  const rows = accounts.flatMap((a) => a.positions.map((p) => ({ ...p, venue: a.venue, image: a.images?.[baseSymbol(p.symbol)] })));
+type PerpsTableProps = {
+  accounts: PerpAccount[];
+  limit?: number;
+  onSetupPhoenix?: () => void;
+  onOpen: (t: PerpSheetTarget) => void;
+  logo: (venue: PerpAccount["venue"], symbol: string) => string | undefined;
+};
+
+function PerpsTable({ accounts, onSetupPhoenix, onOpen, logo, limit }: PerpsTableProps) {
+  const rows = accounts
+    .flatMap((a) => a.positions.map((p) => ({ ...p, venue: a.venue, image: logo(a.venue, baseSymbol(p.symbol)) })))
+    .slice(0, limit);
   const collateral = <Collateral accounts={accounts} onSetupPhoenix={onSetupPhoenix} onTrade={onOpen} />;
   if (!rows.length)
     return (
@@ -217,7 +240,8 @@ function PerpsTable({ accounts, onSetupPhoenix, onOpen }: { accounts: PerpAccoun
   );
 }
 
-function PredictionsTable({ positions }: { positions: PredictPosition[] }) {
+function PredictionsTable({ positions: all, limit }: { positions: PredictPosition[]; limit?: number }) {
+  const positions = all.slice(0, limit);
   if (!positions.length)
     return <Empty title="No prediction positions" hint={<>Tweet <Cmd>@{BOT_USERNAME} m y CODE $5</Cmd> (min $5)</>} />;
   return (
@@ -255,17 +279,19 @@ function PredictionsTable({ positions }: { positions: PredictPosition[] }) {
   );
 }
 
-export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => void; onSwap?: (from: "SOL" | "USDC") => void }) {
+export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => void; onSwap?: (fromMint: string) => void }) {
   const [tab, setTab] = useState<Tab>("spot");
   const [sheet, setSheet] = useState<TokenSheetTarget | null>(null);
   const [perpSheet, setPerpSheet] = useState<PerpSheetTarget | null>(null);
   const [intent, setIntent] = useState<TradeIntent | null>(null);
+  const [expanded, setExpanded] = useState<Record<Tab, boolean>>({ spot: false, perps: false, predictions: false });
+  const limit = expanded[tab] ? undefined : ROW_LIMIT;
   const holdings = useHoldings();
   const perps = usePerpAccounts();
   const predictions = usePredictPositions();
 
   const counts: Record<Tab, number | undefined> = {
-    spot: holdings.data && holdings.data.tokens.length + venueUsdc(perps.data ?? []).length,
+    spot: holdings.data && spotCount(holdings.data.tokens, venueUsdc(perps.data ?? [])),
     perps: perps.data?.reduce((n, a) => n + a.positions.length, 0),
     predictions: predictions.data?.length,
   };
@@ -276,13 +302,20 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
     </>
   );
 
+  // Coin logo for a perp: the spot holding's (SOL is always held), else the venue's images map.
+  const perpLogo = (venue: PerpAccount["venue"], symbol: string) =>
+    holdings.data?.tokens.find((t) => t.symbol.toUpperCase() === symbol)?.image ??
+    perps.data?.find((a) => a.venue === venue)?.images?.[symbol] ??
+    undefined;
+  const openPerp = (t: PerpSheetTarget) => setPerpSheet({ ...t, image: perpLogo(t.venue, t.symbol) });
+
   const q = { spot: holdings, perps, predictions }[tab];
   const body = () => {
     if (q.loading) return <SkeletonRows />;
     if (q.error) return <ErrorState what={tab === "spot" ? "balances" : tab} onRetry={q.retry} />;
-    if (tab === "spot") return <SpotTable tokens={holdings.data!.tokens} venues={venueUsdc(perps.data ?? [])} onOpen={setSheet} />;
-    if (tab === "perps") return <PerpsTable accounts={perps.data!} onSetupPhoenix={onSetupPhoenix} onOpen={setPerpSheet} />;
-    return <PredictionsTable positions={predictions.data!} />;
+    if (tab === "spot") return <SpotTable tokens={holdings.data!.tokens} venues={venueUsdc(perps.data ?? [])} onOpen={setSheet} limit={limit} />;
+    if (tab === "perps") return <PerpsTable accounts={perps.data!} onSetupPhoenix={onSetupPhoenix} onOpen={openPerp} logo={perpLogo} limit={limit} />;
+    return <PredictionsTable positions={predictions.data!} limit={limit} />;
   };
 
   return (
@@ -318,6 +351,9 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
           transition={{ duration: 0.15 }}
         >
           {body()}
+          {!q.loading && !q.error && (counts[tab] ?? 0) > ROW_LIMIT && (
+            <MoreButton expanded={expanded[tab]} onToggle={() => setExpanded((e) => ({ ...e, [tab]: !e[tab] }))} />
+          )}
           {tab === "spot" && holdings.data && <CoinGeckoAttribution label="Price data by" className="mt-3" />}
         </motion.div>
       </AnimatePresence>

@@ -26,6 +26,12 @@ test("position with liq, TP/SL triggers and a resting limit", () => {
   ]);
 });
 
+test("the position's own TP/SL win over trigger rows", () => {
+  const sl = order({ side: "sell", price: undefined, orderType: "stop_market", triggerPrice: 185 });
+  expect(tpsl(position({ takeProfit: 230 }), [sl])).toEqual({ tp: 230, sl: 185 });
+  expect(tpsl(position({ stopLoss: 190 }), [sl])).toEqual({ sl: 190 });
+});
+
 test("triggers on the opening side aren't the position's TP/SL", () => {
   const wrongSide = order({ side: "buy", price: undefined, orderType: "stop_market", triggerPrice: 185 });
   expect(tpsl(position(), [wrongSide])).toEqual({});

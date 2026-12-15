@@ -3,7 +3,7 @@
 // Perp market sheet: live Phoenix chart with position/order lines, close 25/50/100%, TP/SL, a new
 // order form (market or limit) and resting orders. Every action goes through ConfirmTrade.
 import { usePrivy } from "@privy-io/react-auth";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { cn } from "cn";
 
 import { AssetAvatar } from "@/components/asset-avatar";
@@ -21,7 +21,8 @@ import { num, perpCancel, perpClose, perpOpen, perpTpsl, positive } from "@/lib/
 import { signedUsd, usd } from "@/lib/format";
 import { venueOf } from "@/lib/venues";
 
-export type PerpSheetTarget = { venue: PerpVenue; symbol: string };
+/** `image`: the coin logo, resolved by the opener (spot holding, else the venue's images map). */
+export type PerpSheetTarget = { venue: PerpVenue; symbol: string; image?: string | null };
 
 export const baseSymbol = (s: string) => s.split(/[-/]/)[0].toUpperCase();
 const price = (n: number) => (n >= 1 ? n.toFixed(2) : n.toPrecision(4));
@@ -35,11 +36,18 @@ export function PerpSheet({ target: open, accounts, onClose, onTrade }: Props) {
   if (open && open !== last) setLast(open);
   const target = open ?? last;
   const phone = usePhone();
+  // Focus the sheet itself on open, not its first button (which would show a focus ring).
+  const popup = useRef<HTMLDivElement>(null);
   return (
     <Sheet open={!!open} onOpenChange={(o) => !o && onClose()}>
       <SheetContent
+        ref={popup}
+        initialFocus={popup}
         side={phone ? "bottom" : "right"}
-        className={cn("gap-0 overflow-y-auto p-0", phone ? "max-h-[92dvh] rounded-t-3xl" : "w-full sm:max-w-lg")}
+        className={cn(
+          "gap-0 overflow-x-hidden overflow-y-auto p-0 outline-none",
+          phone ? "max-h-[92dvh] rounded-t-3xl" : "w-full sm:max-w-lg",
+        )}
       >
         {target && <Body key={`${target.venue}-${target.symbol}`} target={target} account={accounts.find((a) => a.venue === target.venue)} onTrade={onTrade} />}
       </SheetContent>
@@ -66,7 +74,7 @@ function Body({ target, account, onTrade }: { target: PerpSheetTarget; account?:
     <div className="flex flex-col gap-5 p-5 pb-6">
       {/* Header */}
       <div className="flex items-center gap-3 pr-8">
-        <AssetAvatar tokens={[{ symbol, image: account?.images?.[symbol] }]} venue={venue} />
+        <AssetAvatar tokens={[{ symbol, image: target.image ?? account?.images?.[symbol] }]} venue={venue} />
         <div className="min-w-0">
           <SheetTitle className="truncate text-base font-semibold">{symbol} perpetual</SheetTitle>
           <SheetDescription className="text-xs">{venueName} · USDC margin</SheetDescription>

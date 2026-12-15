@@ -516,7 +516,6 @@ async fn send(
         }
     };
 
-    // A placed order whose fee couldn't be charged is recorded as failed (the order is kept).
     let fee = fees::charge(state, wallet, fee_lamports).await;
     if let Err(error) = &fee {
         tracing::warn!(%order_id, "perp fee charge failed: {error:#}");
@@ -527,7 +526,8 @@ async fn send(
         &state.db,
         order_id,
         &OrderOutcome {
-            status: if fee.is_ok() { TradeStatus::Confirmed } else { TradeStatus::Failed },
+            // Landed onchain = confirmed; an uncharged fee is only noted in `error`.
+            status: TradeStatus::Confirmed,
             fill_price,
             venue_ref: result.tx_signature.as_deref(),
             fee_signature: fee.as_ref().ok().map(String::as_str),

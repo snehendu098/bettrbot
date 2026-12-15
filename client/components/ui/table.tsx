@@ -4,7 +4,9 @@ export const td = "[&>td]:px-4 [&>td]:py-3 [&>td]:text-right [&>td:first-child]:
 
 export function Table({ head, children }: { head: string[]; children: React.ReactNode }) {
   return (
-    <div className="overflow-x-auto">
+    // overflow-x-auto turns overflow-y to auto too: rows entering with a y offset (rowIn) briefly
+    // stick out below and flash a vertical scrollbar. Clip y; x still scrolls on narrow screens.
+    <div className="overflow-x-auto overflow-y-hidden">
       <table className="w-full text-sm">
         <thead className="text-muted-foreground">
           <tr className={th}>

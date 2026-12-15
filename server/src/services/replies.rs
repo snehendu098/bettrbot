@@ -54,7 +54,7 @@ pub fn spot_preview(quote: &crate::services::spot::Quote) -> String {
 
 pub fn spot_error(error: &SpotError) -> String {
     match error {
-        SpotError::DryRun(preview) => clip(format!("Dry run, nothing sent: {preview}.")),
+        SpotError::DryRun(preview) => clip(format!("{}.", capitalize(preview))),
         SpotError::Blocked { symbol, reasons } => {
             let shown: Vec<&str> = reasons
                 .iter()
@@ -71,6 +71,12 @@ pub fn spot_error(error: &SpotError) -> String {
         }
         _ => clip(format!("Didn't trade: {error}.")),
     }
+}
+
+/// What a check-only run would do, as a sentence: "would close…" -> "Would close…".
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 pub fn perp_receipt(receipt: &perps::Receipt) -> String {
@@ -279,7 +285,7 @@ mod tests {
     #[test]
     fn dry_run_reply_says_nothing_was_sent() {
         let text = spot_error(&SpotError::DryRun("would buy Yes for $5 on \"Fed\" at 78¢ (TD14)".into()));
-        assert_eq!(text, "Dry run, nothing sent: would buy Yes for $5 on \"Fed\" at 78¢ (TD14).");
+        assert_eq!(text, "Would buy Yes for $5 on \"Fed\" at 78¢ (TD14).");
     }
 
     #[test]

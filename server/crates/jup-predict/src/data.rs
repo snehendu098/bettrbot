@@ -39,9 +39,9 @@ pub(crate) struct Data {
 }
 
 impl Data {
-    pub fn new(clob_url: &str, gamma_url: &str, ws_url: &str) -> Self {
+    pub fn new(clob_url: &str, data_url: &str, gamma_url: &str, ws_url: &str) -> Self {
         Self {
-            clob: Clob::new(clob_url),
+            clob: Clob::with_data_url(clob_url, data_url),
             gamma: Gamma::new(gamma_url),
             ws_url: ws_url.to_owned(),
             ids: Mutex::default(),

@@ -14,10 +14,12 @@ const closingSide = (p: PerpPosition) => (p.side === "long" ? "sell" : "buy");
 /** Resting limit orders (not TP/SL triggers). */
 export const restingLimits = (orders: OpenOrder[]) => orders.filter((o) => !legOf(o) && o.price !== undefined);
 
-/** Current TP/SL trigger prices on a position. */
+/** Current TP/SL on a position: its own fields first, else its trigger orders. */
 export function tpsl(p: PerpPosition | undefined, orders: OpenOrder[]): Partial<Record<TpslLeg, number>> {
   const out: Partial<Record<TpslLeg, number>> = {};
   if (!p) return out;
+  if (p.takeProfit !== undefined) out.tp = p.takeProfit;
+  if (p.stopLoss !== undefined) out.sl = p.stopLoss;
   for (const o of orders) {
     const leg = legOf(o);
     const price = o.triggerPrice ?? o.price;

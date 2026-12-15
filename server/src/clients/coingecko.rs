@@ -234,10 +234,8 @@ impl CoingeckoClient {
         self.get(&format!("/coins/{coin_id}/market_chart?vs_currency=usd&days={days}")).await
     }
 
-    /// `timeframe` minute|hour|day, each bar `aggregate` of them (minute: 1/5/15, hour: 1/4/12).
-    pub async fn pool_ohlcv(&self, pool: &str, timeframe: &str, aggregate: u32, limit: u32) -> Result<serde_json::Value> {
-        let path = format!("/onchain/networks/{NETWORK}/pools/{pool}/ohlcv/{timeframe}?aggregate={aggregate}&limit={limit}");
-        self.get(&path).await
+    pub async fn pool_ohlcv(&self, pool: &str, timeframe: &str, limit: u32) -> Result<serde_json::Value> {
+        self.get(&format!("/onchain/networks/{NETWORK}/pools/{pool}/ohlcv/{timeframe}?limit={limit}")).await
     }
 
     pub async fn token_pools(&self, mint: &str) -> Result<Vec<Pool>> {

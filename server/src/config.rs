@@ -12,6 +12,8 @@ pub struct Config {
     pub extension_origin: Option<String>,
     /// On unless `DRY_RUN=false`: trades run every check, then reply instead of signing.
     pub dry_run: bool,
+    /// Privy pays network fees; needs gas sponsorship enabled in the Privy dashboard.
+    pub sponsor_gas: bool,
     pub port: u16,
     pub solana_caip2: String,
     pub solana_rpc_url: String,
@@ -58,6 +60,7 @@ impl Config {
             client_url: optional("CLIENT_URL").unwrap_or_else(|| "http://localhost:3000".into()),
             extension_origin: optional("EXTENSION_ORIGIN"),
             dry_run: is_dry_run(optional("DRY_RUN").as_deref()),
+            sponsor_gas: optional("PRIVY_SPONSOR_GAS").is_some_and(|v| v.trim().eq_ignore_ascii_case("true")),
             port: optional("PORT")
                 .unwrap_or_else(|| "4000".into())
                 .parse()

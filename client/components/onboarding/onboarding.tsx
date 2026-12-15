@@ -36,6 +36,9 @@ const limitsOf = (r: TradingRules) => {
   return { perTrade: trade >= day ? null : trade, perDay: day >= MAX ? null : day };
 };
 
+/** Set when the user turns the bot off in settings, so onboarding doesn't send them back to "Enable the bot". */
+const botPausedKey = (wallet: string | null | undefined) => (wallet ? `bettr:bot-paused:${wallet}` : null);
+
 export const fundSkipKey = (wallet: string | null | undefined) => (wallet ? `bettr:fund-skipped:${wallet}` : null);
 
 const ORDER = ["login", "rules", "signer", "fund", "done"] as const;
@@ -57,6 +60,7 @@ export function useOnboarding({ isReady, isAuthenticated, account, setAccount }:
   const { rules, error: rulesError, retry, save } = useTradingRules(account !== null);
   const holdings = useHoldings();
   const [skipped, skip] = useStoredFlag(fundSkipKey(account?.wallet_address));
+  const [paused, pause, unpause] = useStoredFlag(botPausedKey(account?.wallet_address));
   // Once any step shows, the flow runs to the end (fund → done) even if data catches up mid-way.
   const [active, setActive] = useState(false);
   const [finished, setFinished] = useState(false);
@@ -70,7 +74,7 @@ export function useOnboarding({ isReady, isAuthenticated, account, setAccount }:
   else if (!account || (!rules && !rulesError)) gate = "loading";
   else if (!rules) gate = "error";
   else if (!rules.enabled) gate = "rules";
-  else if (!account.bot_signer_enabled) gate = "signer";
+  else if (!account.bot_signer_enabled && !paused) gate = "signer";
   else if (!skipped && holdings.loading) gate = "loading";
   else if (!skipped && (active || sol === 0)) gate = "fund";
   else gate = active && !finished ? "done" : null;
@@ -103,6 +107,8 @@ export function useOnboarding({ isReady, isAuthenticated, account, setAccount }:
       goTo(at + 1);
     },
     finish: () => setFinished(true),
+    pause,
+    unpause,
   };
 }
 
@@ -131,8 +137,8 @@ export function Onboarding({ state }: { state: OnboardingState }) {
 
 // ---------- steps ----------
 
-const XLogo = () => (
-  <svg viewBox="0 0 24 24" aria-hidden className="size-4 fill-current">
+export const XLogo = ({ className }: { className?: string }) => (
+  <svg viewBox="0 0 24 24" aria-hidden className={cn("size-4 fill-current", className)}>
     <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
   </svg>
 );
@@ -483,6 +489,53 @@ function SignerStep({ state }: { state: OnboardingState }) {
           {busy ? "Confirm in Privy…" : !wallet ? "Creating your wallet…" : "Enable bettr bot"}
         </Button>
       )}
+    </>
+  );
+}
+
+/** Settings: turn the bot's signer on or off. Off revokes it on the wallet; tweets stop trading until it's back on. */
+export function BotSignerForm({ state, onDone }: { state: OnboardingState; onDone: () => void }) {
+  const { enable, disable } = useBotSigner();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const wallet = state.account?.wallet_address;
+  const policy = state.rules?.privy_policy_id;
+  const on = state.account?.bot_signer_enabled ?? false;
+
+  const submit = async () => {
+    if (!wallet || (!on && !policy)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (on) {
+        state.setAccount(await disable(wallet));
+        state.pause();
+      } else {
+        state.setAccount(await enable(wallet, policy!));
+        state.unpause();
+      }
+      onDone();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <p className="text-sm text-muted-foreground">
+        {on
+          ? "The bot signs the trades you tweet, within your trading rules. Turn it off and your tweets won't trade until you turn it back on."
+          : "The bot is off: your tweets won't trade. Turn it on to let it sign the trades you tweet, within your trading rules."}
+      </p>
+      <p role="alert" className="mt-2 min-h-4 text-xs text-destructive">
+        {error}
+      </p>
+      <Button variant={on ? "destructive" : "default"} className={cn(btn, "mt-2")} onClick={submit} disabled={busy || !wallet || (!on && !policy)}>
+        {busy && <Loader2 className="animate-spin" />}
+        {busy ? "Confirm in Privy…" : on ? "Turn off bot" : "Turn on bot"}
+      </Button>
     </>
   );
 }

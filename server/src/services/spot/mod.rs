@@ -213,7 +213,7 @@ pub async fn execute(state: &AppState, request: &SpotRequest) -> Result<Receipt,
             &wallet.privy_wallet_id,
             &transaction,
             &state.config.solana_caip2,
-            true,
+            state.config.sponsor_gas,
         )
         .await;
     let signature = match sent {

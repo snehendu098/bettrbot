@@ -3,12 +3,13 @@
 import { usePrivy } from "@privy-io/react-auth";
 import { useSignAndSendTransaction, useWallets } from "@privy-io/react-auth/solana";
 import { getBase58Decoder, getBase64Encoder } from "@solana/kit";
-import { ArrowUpDown, ArrowUpRight, Check, Copy, TriangleAlert } from "lucide-react";
+import { ArrowUpDown, ArrowUpRight, Check, ChevronDown, Copy, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useState } from "react";
 
 import { TokenLogo } from "@/components/asset-avatar";
+import { SafetyCheck } from "@/components/coingecko";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { Segmented } from "@/components/ui/segmented";
@@ -17,7 +18,7 @@ import { useHoldings, usePerpAccounts, usePublicConfig } from "@/hooks/use-data"
 import { usePerpsSetup } from "@/hooks/use-perps-setup";
 import { refreshLive } from "@/hooks/use-live";
 import { useSendToken } from "@/hooks/use-send-token";
-import { api, type Holding, SOL_MINT, type SwapAsset, type SwapQuote, USDC_MINT } from "@/lib/api";
+import { api, ApiError, type CoinGeckoCheck, type Holding, SOL_MINT, type SwapQuote, USDC_MINT } from "@/lib/api";
 import { txUrl } from "@/lib/config";
 import { usd } from "@/lib/format";
 import { VENUES } from "@/lib/venues";
@@ -442,28 +443,37 @@ export function WithdrawDialog({ open, onOpenChange, wallet }: DialogProps) {
   );
 }
 
-// ---------- Swap (SOL ⇄ USDC) ----------
+// ---------- Swap (any held token → any token) ----------
 
-const SWAP_DECIMALS: Record<SwapAsset, number> = { SOL: 9, USDC: 6 };
+/** A swap side: what the picker and chips show. `decimals` is known for held tokens. */
+type SwapToken = { mint: string; symbol: string; name?: string | null; image: string | null; decimals?: number };
+
 const SOL_FEE_RESERVE = 0.005; // the server keeps this much SOL for fees
 const QUOTE_DEBOUNCE_MS = 500;
+const SEARCH_DEBOUNCE_MS = 250;
 const QUOTE_MAX_AGE_MS = 20_000; // the tx's blockhash expires; re-quote before signing
+const STABLE_PAIR = new Set([SOL_MINT, USDC_MINT]); // well known: no safety screen
+const FALLBACK: Record<string, SwapToken> = {
+  [SOL_MINT]: { mint: SOL_MINT, symbol: "SOL", image: null, decimals: 9 },
+  [USDC_MINT]: { mint: USDC_MINT, symbol: "USDC", image: null, decimals: 6 },
+};
 const base64ToBytes = (b64: string) => new Uint8Array(getBase64Encoder().encode(b64));
 /** Floor to the asset's decimals, plain notation, no trailing zeros. */
 const floorTo = (n: number, d: number) => (Math.floor(Math.max(0, n) * 10 ** d) / 10 ** d).toFixed(d).replace(/\.?0+$/, "");
 const amountText = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 6 });
+const asToken = (h: Holding): SwapToken => ({ mint: h.mint, symbol: h.symbol, name: h.name, image: h.image, decimals: h.decimals });
 
-/** Debounced live quote; a newer amount cancels the request in flight. */
-function useSwapQuote(from: SwapAsset, amount: string, enabled: boolean) {
+/** Debounced live quote; a newer pair or amount cancels the request in flight. */
+function useSwapQuote(from: string, to: string, amount: string, enabled: boolean) {
   const { getAccessToken } = usePrivy();
   const [state, setState] = useState<{ key: string; quote?: SwapQuote; at?: number; error?: string }>({ key: "" });
-  const key = `${from}:${amount}`;
-  const valid = enabled && Number(amount) > 0;
+  const key = `${from}:${to}:${amount}`;
+  const valid = enabled && from !== to && Number(amount) > 0;
   useEffect(() => {
     if (!valid) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      api.swap(getAccessToken, from, amount, controller.signal).then(
+      api.swap(getAccessToken, from, to, amount, controller.signal).then(
         (quote) => setState({ key, quote, at: Date.now() }),
         (e) => controller.signal.aborted || setState({ key, error: e instanceof Error ? e.message : "Couldn’t get a quote" }),
       );
@@ -472,42 +482,196 @@ function useSwapQuote(from: SwapAsset, amount: string, enabled: boolean) {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [key, from, amount, valid, getAccessToken]);
+  }, [key, from, to, amount, valid, getAccessToken]);
   const current = valid && state.key === key ? state : { key };
   return { ...current, loading: valid && state.key !== key };
 }
 
+/** "To" search: a pasted mint resolves through token details; anything else searches by symbol. */
+function useTokenSearch(q: string) {
+  const { getAccessToken } = usePrivy();
+  const query = q.trim();
+  const [state, setState] = useState<{ query: string; results: SwapToken[]; error?: string }>({ query: "", results: [] });
+  useEffect(() => {
+    if (!query) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      const lookup: Promise<SwapToken[]> = BASE58_ADDRESS.test(query)
+        ? api.tokenDetails(getAccessToken, query, "1D").then((d) => [{ mint: query, symbol: d.symbol ?? `${query.slice(0, 4)}…`, name: d.name, image: d.image }])
+        : api.searchTokens(getAccessToken, query, controller.signal).then((r) => r.map((m) => ({ mint: m.mint, symbol: m.symbol, name: m.name, image: m.image })));
+      lookup.then(
+        (results) => setState({ query, results }),
+        (e) => controller.signal.aborted || setState({ query, results: [], error: e instanceof Error ? e.message : "Search failed" }),
+      );
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, getAccessToken]);
+  const current = query && state.query === query ? state : null;
+  return { results: current?.results ?? [], error: current?.error, loading: !!query && !current };
+}
+
+/** CoinGecko screen of the token being bought; skipped for SOL/USDC. `unknown`: CoinGecko has no data (404). */
+function useTokenSafety(mint: string) {
+  const { getAccessToken } = usePrivy();
+  const enabled = !STABLE_PAIR.has(mint);
+  const [state, setState] = useState<{ mint: string; check?: CoinGeckoCheck; unknown?: boolean; error?: string }>({ mint: "" });
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    api.tokenSafety(getAccessToken, mint).then(
+      (check) => live && setState({ mint, check }),
+      (e) =>
+        live &&
+        setState(e instanceof ApiError && e.status === 404 ? { mint, unknown: true } : { mint, error: e instanceof Error ? e.message : "failed" }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [mint, enabled, getAccessToken]);
+  const current = enabled && state.mint === mint ? state : null;
+  return { ...current, loading: enabled && !current };
+}
+
 const Skeleton = ({ className = "" }: { className?: string }) => <span aria-hidden className={`block animate-pulse rounded-md bg-foreground/10 ${className}`} />;
 
-function AssetChip({ token, symbol }: { token?: Holding; symbol: SwapAsset }) {
+function TokenChip({ token, onClick, open }: { token: SwapToken; onClick: () => void; open: boolean }) {
   return (
-    <span className="flex shrink-0 items-center gap-2 rounded-full bg-background py-1 pl-1 pr-3 text-sm font-medium shadow-xs">
-      <TokenLogo symbol={symbol} image={token?.image} className="size-6" />
-      {symbol}
-    </span>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-expanded={open}
+      aria-label={`Change token, now ${token.symbol}`}
+      className="flex shrink-0 cursor-pointer items-center gap-2 rounded-full bg-background py-1 pl-1 pr-2 text-sm font-medium shadow-xs transition-colors hover:bg-background/70"
+    >
+      <TokenLogo symbol={token.symbol} image={token.image} className="size-6" />
+      {token.symbol}
+      <ChevronDown className={`size-4 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
+    </button>
   );
 }
 
-export function SwapDialog({ open, onOpenChange, wallet, initialFrom = "SOL" }: DialogProps & { initialFrom?: SwapAsset }) {
-  const [from, setFrom] = useState<SwapAsset>(initialFrom);
-  const [amount, setAmount] = useState("");
-  const to: SwapAsset = from === "SOL" ? "USDC" : "SOL";
-  const quote = useSwapQuote(from, amount, open);
-  const tx = useTx();
+/** Inline token list (no popover inside the modal); optional search box. */
+function TokenPicker({
+  tokens,
+  onPick,
+  search,
+  empty,
+  detail,
+}: {
+  tokens: SwapToken[];
+  onPick: (t: SwapToken) => void;
+  search?: { value: string; onChange: (v: string) => void; loading: boolean; error?: string };
+  empty: string;
+  detail?: (t: SwapToken) => React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl border p-2">
+      {search && (
+        <input
+          autoFocus
+          value={search.value}
+          onChange={(e) => search.onChange(e.target.value)}
+          placeholder="Search symbol or paste a mint"
+          spellCheck={false}
+          aria-label="Search tokens"
+          className="h-10 rounded-xl bg-muted px-3 text-sm outline-none focus:ring-2 focus:ring-ring/50"
+        />
+      )}
+      <ul role="listbox" className="flex max-h-60 flex-col overflow-y-auto">
+        {search?.loading ? (
+          <li className="flex flex-col gap-2 p-2">
+            <Skeleton className="h-8" />
+            <Skeleton className="h-8" />
+          </li>
+        ) : search?.error ? (
+          <li className="p-3 text-sm text-destructive">{search.error}</li>
+        ) : tokens.length === 0 ? (
+          <li className="p-3 text-sm text-muted-foreground">{empty}</li>
+        ) : (
+          tokens.map((t) => (
+            <li key={t.mint} role="option" aria-selected={false}>
+              <button type="button" onClick={() => onPick(t)} className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none">
+                <TokenLogo symbol={t.symbol} image={t.image} className="size-8" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{t.symbol}</span>
+                  {/* Short mint always shown: copycats reuse symbols and names. */}
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {t.name ? `${t.name} · ` : ""}
+                    {t.mint.slice(0, 4)}…{t.mint.slice(-4)}
+                  </span>
+                </span>
+                {detail && <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">{detail(t)}</span>}
+              </button>
+            </li>
+          ))
+        )}
+      </ul>
+    </div>
+  );
+}
+
+export function SwapDialog({ open, onOpenChange, wallet, initialFrom = SOL_MINT }: DialogProps & { initialFrom?: string }) {
   const holdings = useHoldings();
+  const held = (holdings.data?.tokens ?? []).filter((t) => t.balance > 0);
+  const holdingOf = (mint: string) => holdings.data?.tokens.find((t) => t.mint === mint);
+  const known = (mint: string): SwapToken => (holdingOf(mint) ? asToken(holdingOf(mint)!) : FALLBACK[mint] ?? { mint, symbol: `${mint.slice(0, 4)}…`, image: null });
+
+  const [fromMint, setFromMint] = useState(initialFrom);
+  const [toPick, setToPick] = useState<SwapToken | null>(null); // chosen in the picker (may not be held)
+  const toMint = toPick?.mint ?? (fromMint === SOL_MINT ? USDC_MINT : SOL_MINT);
+  const from = known(fromMint);
+  const to = holdingOf(toMint) ? asToken(holdingOf(toMint)!) : toPick ?? known(toMint);
+  const decimals = from.decimals ?? 9;
+
+  const [amount, setAmount] = useState("");
+  const [picking, setPicking] = useState<"from" | "to" | null>(null);
+  const [query, setQuery] = useState("");
+  const [riskOk, setRiskOk] = useState(false);
+  const search = useTokenSearch(query);
+  const quote = useSwapQuote(fromMint, toMint, amount, open);
+  const tx = useTx();
   const { getAccessToken } = usePrivy();
   const { wallets } = useWallets();
   const { signAndSendTransaction } = useSignAndSendTransaction();
 
-  const tokenOf = (a: SwapAsset) => holdings.data?.tokens.find((t) => t.mint === (a === "SOL" ? SOL_MINT : USDC_MINT));
-  const balanceOf = (a: SwapAsset) => tokenOf(a)?.balance ?? 0;
-  const max = from === "SOL" ? balanceOf("SOL") - SOL_FEE_RESERVE : balanceOf("USDC");
-  const ready = !!wallet && !!quote.quote && !quote.loading && tx.status !== "pending";
+  const balance = holdingOf(fromMint)?.balance ?? 0;
+  const max = fromMint === SOL_MINT ? balance - SOL_FEE_RESERVE : balance;
+  const safety = useTokenSafety(toMint);
+  const check = safety.check;
+  // Failed screen or no CoinGecko data: warn and ask for a tick; never hard-block a self-signed swap.
+  const risky = (!!check && !check.passed) || !!safety.unknown;
+  const ready = !!wallet && !!quote.quote && !quote.loading && !safety.loading && tx.status !== "pending" && (!risky || riskOk);
 
   const close = () => {
     onOpenChange(false);
     tx.reset();
     setAmount("");
+    setPicking(null);
+    setQuery("");
+  };
+
+  const pickFrom = (t: SwapToken) => {
+    setFromMint(t.mint);
+    if (t.mint === toMint) setToPick(null); // falls back to the default other side
+    setAmount("");
+    setPicking(null);
+  };
+  const pickTo = (t: SwapToken) => {
+    setToPick(t);
+    setRiskOk(false);
+    setPicking(null);
+    setQuery("");
+  };
+  // Flipping needs the "To" token in the wallet: you can only sell what you hold.
+  const canFlip = !!holdingOf(toMint)?.balance;
+  const flip = () => {
+    setToPick(from);
+    setFromMint(toMint);
+    setAmount("");
+    setRiskOk(false);
   };
 
   const submit = () =>
@@ -515,33 +679,37 @@ export function SwapDialog({ open, onOpenChange, wallet, initialFrom = "SOL" }: 
       const signer = wallets.find((w) => w.address === wallet);
       if (!signer) throw new Error("Wallet not connected");
       const fresh = Date.now() - (quote.at ?? 0) < QUOTE_MAX_AGE_MS;
-      const q = fresh && quote.quote ? quote.quote : await api.swap(getAccessToken, from, amount);
+      const q = fresh && quote.quote ? quote.quote : await api.swap(getAccessToken, fromMint, toMint, amount);
       const { signature } = await signAndSendTransaction({ transaction: base64ToBytes(q.transaction), wallet: signer, chain: "solana:mainnet", options: { optimisticBroadcast: true } });
       refreshSoon();
       return {
         signature: getBase58Decoder().decode(signature),
-        message: `Swapped ${amountText(q.in_amount)} ${q.from} for ${amountText(q.out_amount)} ${q.to}`,
+        message: `Swapped ${amountText(q.in_amount)} ${from.symbol} for ${amountText(q.out_amount)} ${to.symbol}`,
       };
     });
 
-  const row = (label: string, asset: SwapAsset, body: React.ReactNode, action?: React.ReactNode) => (
+  const row = (label: string, side: "from" | "to", token: SwapToken, body: React.ReactNode, action?: React.ReactNode) => (
     <div className="rounded-2xl bg-muted p-3">
       <div className="flex items-center justify-between text-xs text-muted-foreground">
         {label}
         <span className="flex items-center gap-2 tabular-nums">
-          Balance {holdings.loading ? "…" : `${amountText(balanceOf(asset))} ${asset}`}
+          Balance {holdings.loading ? "…" : `${amountText(holdingOf(token.mint)?.balance ?? 0)} ${token.symbol}`}
           {action}
         </span>
       </div>
       <div className="mt-2 flex items-center gap-3">
-        <AssetChip token={tokenOf(asset)} symbol={asset} />
+        <TokenChip token={token} open={picking === side} onClick={() => setPicking(picking === side ? null : side)} />
         {body}
       </div>
     </div>
   );
 
+  // Suggestions before typing: SOL, USDC and what's held.
+  const suggestions = [known(SOL_MINT), known(USDC_MINT), ...held.filter((t) => !STABLE_PAIR.has(t.mint)).map(asToken)];
+  const toChoices = (query.trim() ? search.results : suggestions).filter((t) => t.mint !== fromMint);
+
   return (
-    <Modal open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())} title="Swap" description="Trade between SOL and USDC in your wallet.">
+    <Modal open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())} title="Swap" description="Swap any token in your wallet for another, routed by Jupiter.">
       {tx.status === "done" ? (
         <Done message={tx.message!} signature={tx.signature} onClose={close} />
       ) : (
@@ -549,19 +717,20 @@ export function SwapDialog({ open, onOpenChange, wallet, initialFrom = "SOL" }: 
           <div className="relative flex flex-col gap-1.5">
             {row(
               "From",
+              "from",
               from,
               <input
                 inputMode="decimal"
                 placeholder="0.00"
-                aria-label={`Amount of ${from}`}
+                aria-label={`Amount of ${from.symbol}`}
                 value={amount}
-                onChange={(e) => new RegExp(`^\\d*\\.?\\d{0,${SWAP_DECIMALS[from]}}$`).test(e.target.value) && setAmount(e.target.value)}
+                onChange={(e) => new RegExp(`^\\d*\\.?\\d{0,${decimals}}$`).test(e.target.value) && setAmount(e.target.value)}
                 className="h-10 min-w-0 flex-1 bg-transparent text-right text-2xl font-medium tabular-nums outline-none"
               />,
               <button
                 type="button"
                 disabled={max <= 0}
-                onClick={() => setAmount(floorTo(max, SWAP_DECIMALS[from]))}
+                onClick={() => setAmount(floorTo(max, decimals))}
                 className="cursor-pointer rounded-md bg-background px-2 py-0.5 font-medium text-foreground hover:bg-foreground/10 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Max
@@ -569,17 +738,17 @@ export function SwapDialog({ open, onOpenChange, wallet, initialFrom = "SOL" }: 
             )}
             <button
               type="button"
-              aria-label={`Swap direction: ${to} to ${from}`}
-              onClick={() => {
-                setFrom(to);
-                setAmount("");
-              }}
-              className="absolute left-1/2 top-1/2 z-10 grid size-9 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-full border-4 border-background bg-muted text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+              disabled={!canFlip}
+              aria-label={`Swap direction: ${to.symbol} to ${from.symbol}`}
+              title={canFlip ? undefined : `You don’t hold ${to.symbol}`}
+              onClick={flip}
+              className="absolute left-1/2 top-1/2 z-10 grid size-9 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-full border-4 border-background bg-muted text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ArrowUpDown className="size-4" />
             </button>
             {row(
               "To",
+              "to",
               to,
               <span className="flex h-10 min-w-0 flex-1 items-center justify-end text-2xl font-medium tabular-nums">
                 {quote.loading ? (
@@ -593,26 +762,65 @@ export function SwapDialog({ open, onOpenChange, wallet, initialFrom = "SOL" }: 
             )}
           </div>
 
-          {quote.error ? (
-            <p role="alert" className="text-xs text-destructive">
-              {quote.error}
-            </p>
-          ) : (
-            <p className="min-h-4 text-xs text-muted-foreground" aria-live="polite">
-              {quote.loading ? (
-                <Skeleton className="h-4 w-3/4" />
-              ) : quote.quote ? (
-                <>
-                  Minimum received {amountText(quote.quote.min_out)} {to} · 0.5% slippage · Route: Jupiter
-                </>
-              ) : null}
-            </p>
+          {picking === "from" && (
+            <TokenPicker
+              tokens={held.map(asToken)}
+              onPick={pickFrom}
+              empty="No tokens in your wallet yet."
+              detail={(t) => amountText(holdingOf(t.mint)?.balance ?? 0)}
+            />
+          )}
+          {picking === "to" && (
+            <TokenPicker
+              tokens={toChoices}
+              onPick={pickTo}
+              empty={query.trim() ? "No tokens match." : "Search for a token."}
+              search={{ value: query, onChange: setQuery, loading: search.loading, error: search.error }}
+            />
           )}
 
-          <TxError error={tx.error} />
-          <Button className={primary} disabled={!ready} onClick={submit}>
-            {tx.status === "pending" ? "Swapping…" : Number(amount) > 0 ? `Swap ${from} to ${to}` : "Enter an amount"}
-          </Button>
+          {!picking && (
+            <>
+              {quote.error ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {quote.error}
+                </p>
+              ) : (
+                <p className="min-h-4 text-xs text-muted-foreground" aria-live="polite">
+                  {quote.loading ? (
+                    <Skeleton className="h-4 w-3/4" />
+                  ) : quote.quote ? (
+                    <>
+                      Minimum received {amountText(quote.quote.min_out)} {to.symbol} · 0.5% slippage · Route: Jupiter
+                    </>
+                  ) : null}
+                </p>
+              )}
+
+              {safety.loading && <Skeleton className="h-14 rounded-2xl" />}
+              {check && <SafetyCheck key={toMint} check={check} />}
+              {safety.unknown && (
+                <p className="flex items-center gap-2 rounded-2xl bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-400">
+                  <TriangleAlert className="size-4 shrink-0" /> No CoinGecko data — trade at your own risk
+                </p>
+              )}
+              {safety.error && <p className="text-xs text-muted-foreground">Couldn’t run the CoinGecko safety check: {safety.error}</p>}
+              {risky && (
+                <label className="flex cursor-pointer items-start gap-2 text-xs">
+                  <input type="checkbox" checked={riskOk} onChange={(e) => setRiskOk(e.target.checked)} className="mt-0.5 cursor-pointer" />
+                  <span>
+                    {safety.unknown ? `CoinGecko can’t vouch for ${to.symbol}.` : `${to.symbol} failed CoinGecko safety checks.`} I understand I may lose this
+                    money or be unable to sell.
+                  </span>
+                </label>
+              )}
+
+              <TxError error={tx.error} />
+              <Button className={primary} disabled={!ready} onClick={submit}>
+                {tx.status === "pending" ? "Swapping…" : Number(amount) > 0 ? `Swap ${from.symbol} to ${to.symbol}` : "Enter an amount"}
+              </Button>
+            </>
+          )}
         </div>
       )}
     </Modal>

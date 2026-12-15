@@ -5,8 +5,9 @@ import { Check, Puzzle, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Button } from "@/components/ui/button";
-import { EXTENSION_ID } from "@/lib/config";
+import { XLogo } from "@/components/onboarding/onboarding";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { BOT_USERNAME, EXTENSION_ID } from "@/lib/config";
 
 type State = "connecting" | "done" | "missing" | "error";
 
@@ -73,6 +74,37 @@ export default function ExtensionConnect() {
       </AnimatePresence>
       <h1 className="mt-6 text-2xl font-semibold">{COPY[state].title}</h1>
       <p className="mt-2 text-sm text-muted-foreground">{COPY[state].body}</p>
+      {state === "done" && (
+        <motion.a
+          href={`https://x.com/compose/post?text=${encodeURIComponent(`@${BOT_USERNAME} `)}`}
+          target="_blank"
+          rel="noreferrer"
+          variants={{
+            enter: { opacity: 0, y: 8 },
+            rest: { opacity: 1, y: 0, transition: { delay: 0.15, duration: 0.3, ease: "easeOut" } },
+          }}
+          initial="enter"
+          animate="rest"
+          whileHover="hover"
+          whileFocus="hover"
+          whileTap={{ scale: 0.97 }}
+          className={buttonVariants({ className: "mt-6 h-10 gap-0 rounded-full px-5" })}
+        >
+          {/* The X logo is hidden at rest; on hover (or keyboard focus) it springs in and makes room. */}
+          <motion.span
+            variants={{
+              enter: { width: 0, marginRight: 0, opacity: 0, scale: 0, rotate: -45 },
+              rest: { width: 0, marginRight: 0, opacity: 0, scale: 0, rotate: -45 },
+              hover: { width: 16, marginRight: 8, opacity: 1, scale: 1, rotate: 0 },
+            }}
+            transition={{ type: "spring", stiffness: 500, damping: 18 }}
+            className="grid place-items-center"
+          >
+            <XLogo />
+          </motion.span>
+          Open X
+        </motion.a>
+      )}
       {(state === "missing" || state === "error") && (
         <Button className="mt-6 h-10 rounded-full px-5" onClick={connect}>
           Try again

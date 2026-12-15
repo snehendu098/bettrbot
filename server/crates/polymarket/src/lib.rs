@@ -16,6 +16,6 @@ mod http;
 mod ws;
 
 pub use book::{Book, Level};
-pub use clob::{CLOB_URL, Clob};
+pub use clob::{CLOB_URL, Clob, DATA_URL};
 pub use gamma::{GAMMA_URL, Gamma, GammaMarket};
 pub use ws::{MAX_IDS, WS_URL, WsEvent, market_stream};

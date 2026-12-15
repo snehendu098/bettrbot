@@ -129,12 +129,18 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    /* No visible scrollbars anywhere; scrolling (wheel, touch, keys, Lenis) still works. */
+    scrollbar-width: none;
+  }
+  *::-webkit-scrollbar {
+    display: none;
   }
   body {
     @apply bg-background text-foreground;
   }
   html {
     @apply font-sans;
+    scrollbar-gutter: auto;
     color-scheme: light;
   }
   html.dark {

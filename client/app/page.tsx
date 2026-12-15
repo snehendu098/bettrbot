@@ -3,7 +3,6 @@
 import { usePrivy } from "@privy-io/react-auth";
 import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, AtSign, Wallet, X } from "lucide-react";
 import { motion } from "motion/react";
-import Link from "next/link";
 import { useState } from "react";
 
 import { ActivityList } from "@/components/activity-list";
@@ -11,10 +10,10 @@ import { PortfolioChart } from "@/components/portfolio-chart";
 import { Positions } from "@/components/positions";
 import { DepositDialog, SwapDialog, type Target, WithdrawDialog } from "@/components/wallet-dialogs";
 import { BOT_USERNAME } from "@/lib/config";
-import { Cmd, Empty, ErrorState, SkeletonRows } from "@/components/ui/states";
+import { Cmd, Empty, ErrorState, MoreButton, SkeletonRows } from "@/components/ui/states";
 import { useActivity, useHoldings } from "@/hooks/use-data";
 import { useStoredFlag } from "@/hooks/use-stored-flag";
-import { SOL_MINT, type SwapAsset } from "@/lib/api";
+import { SOL_MINT } from "@/lib/api";
 import { useTokenRefs } from "@/hooks/use-token-images";
 
 const focus = "outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-2 ring-offset-background";
@@ -28,8 +27,8 @@ export default function Portfolio() {
   const wallet = user?.wallet?.address;
   const [dialog, setDialog] = useState<"deposit" | "withdraw" | "swap" | null>(null);
   const [depositTarget, setDepositTarget] = useState<Target>("wallet");
-  const [swapFrom, setSwapFrom] = useState<SwapAsset>("SOL");
-  const openSwap = (from: SwapAsset) => {
+  const [swapFrom, setSwapFrom] = useState(SOL_MINT); // mint
+  const openSwap = (from: string) => {
     setSwapFrom(from);
     setDialog("swap");
   };
@@ -61,7 +60,7 @@ export default function Portfolio() {
             </span>
             Withdraw
           </motion.button>
-          <motion.button {...press} className={tile} onClick={() => openSwap("SOL")}>
+          <motion.button {...press} className={tile} onClick={() => openSwap(SOL_MINT)}>
             <span className={orb}>
               <ArrowLeftRight />
             </span>
@@ -88,12 +87,7 @@ export default function Portfolio() {
       <Positions onSetupPhoenix={() => openDeposit("phoenix")} onSwap={openSwap} />
 
       <section aria-labelledby="activity-h">
-        <div className="flex items-baseline justify-between">
-          <h2 id="activity-h" className="text-lg font-semibold">Recent activity</h2>
-          <Link href="/history" className="text-sm text-muted-foreground hover:text-foreground">
-            View all
-          </Link>
-        </div>
+        <h2 id="activity-h" className="text-lg font-semibold">Recent activity</h2>
         <p className="text-sm text-muted-foreground">Latest swaps, positions and transfers</p>
         <div className="mt-2">
           <RecentActivity />
@@ -124,12 +118,19 @@ function EmptyWalletBanner({ wallet, onAddFunds }: { wallet?: string; onAddFunds
   );
 }
 
+const RECENT = 4;
+
 function RecentActivity() {
   const { data, error, loading, retry } = useActivity();
   const refs = useTokenRefs();
-  if (loading) return <SkeletonRows rows={5} />;
+  if (loading) return <SkeletonRows rows={RECENT} />;
   if (error) return <ErrorState what="activity" onRetry={retry} />;
   if (!data?.length)
     return <Empty title="No activity yet" hint={<>Tweet <Cmd>@{BOT_USERNAME} s b BONK 0.1</Cmd> to make your first trade.</>} />;
-  return <ActivityList items={data.slice(0, 8)} refs={refs} />;
+  return (
+    <>
+      <ActivityList items={data.slice(0, RECENT)} refs={refs} />
+      {data.length > RECENT && <MoreButton href="/history" />}
+    </>
+  );
 }

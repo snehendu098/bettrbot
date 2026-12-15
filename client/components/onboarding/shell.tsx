@@ -223,8 +223,8 @@ export function OnboardingShell({ step, stepKey, reach, onSelect, onBack, childr
           <Logo size={26} />
           <ThemeToggle />
         </div>
-        {/* Scrolls only on very short screens; the scrollbar itself stays hidden. */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {/* Scrolls only on very short screens. */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {/* Top-aligned at a fixed offset so the progress bar never moves between steps. */}
           <div className="w-full max-w-[340px] self-center pb-6 pt-6 md:pt-[clamp(1.5rem,calc(36vh-11rem),9rem)]">
             {step !== null && (

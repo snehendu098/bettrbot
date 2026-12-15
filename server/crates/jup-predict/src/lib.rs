@@ -74,6 +74,8 @@ pub struct Config {
     pub state_dir: Option<PathBuf>,
     /// Polymarket endpoints for market data (overridable for tests).
     pub clob_url: String,
+    /// Polymarket data API (price history).
+    pub data_url: String,
     pub gamma_url: String,
     pub ws_url: String,
 }
@@ -87,6 +89,7 @@ impl Config {
             max_rps: None,
             state_dir: None,
             clob_url: desk_polymarket::CLOB_URL.into(),
+            data_url: desk_polymarket::DATA_URL.into(),
             gamma_url: desk_polymarket::GAMMA_URL.into(),
             ws_url: desk_polymarket::WS_URL.into(),
         }
@@ -285,7 +288,7 @@ impl JupPredict {
             http: Http::new(&cfg.base_url, cfg.api_key.clone(), cfg.rps()),
             rpc: Rpc::new(&cfg.rpc_url),
             tracks: Tracks::open(cfg.state_dir.clone()),
-            data: data::Data::new(&cfg.clob_url, &cfg.gamma_url, &cfg.ws_url),
+            data: data::Data::new(&cfg.clob_url, &cfg.data_url, &cfg.gamma_url, &cfg.ws_url),
             cfg,
             events: std::sync::Mutex::new(None),
             events_refresh: tokio::sync::Mutex::new(()),

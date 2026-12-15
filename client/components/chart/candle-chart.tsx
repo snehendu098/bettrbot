@@ -111,6 +111,15 @@ export function CandleChart({ source, lines, onMark, onPickLimit, last, classNam
     if (chart && chart.market.timeframe !== timeframe) void chart.setMarket({ timeframe });
   }, [chart, timeframe]);
 
+  // Vela re-measures only on window resize; sheets and drawers size the box while animating in.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!chart || !el) return;
+    const ro = new ResizeObserver(() => chart.resize());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [chart]);
+
   useEffect(() => {
     if (chart && containerRef.current) chart.setTheme(velaTheme(palette, getComputedStyle(containerRef.current).fontFamily));
   }, [chart, palette]);
@@ -128,7 +137,8 @@ export function CandleChart({ source, lines, onMark, onPickLimit, last, classNam
   return (
     <div className={cn("flex flex-col gap-2", className)}>
       <div className="relative h-64 overflow-hidden rounded-xl border sm:h-72" onContextMenu={openMenu}>
-        <div ref={containerRef} className={CONTAINER} />
+        {/* Wheel and drag zoom/pan the chart, never the page. */}
+        <div ref={containerRef} className={CONTAINER} data-lenis-prevent />
         {!chart && <div className="absolute inset-0 animate-pulse bg-muted" />}
         <OhlcLegend chart={chart} />
         {menu && onPickLimit && (

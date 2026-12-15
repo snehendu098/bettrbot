@@ -1,7 +1,6 @@
 //! One token's CoinGecko picture for the web app's token page: market data, about, chart.
 
 use anyhow::Result;
-use desk_model::Candle;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -73,8 +72,7 @@ pub struct TokenDetails {
     pub coingecko_url: Option<String>,
     pub geckoterminal_url: String,
     pub chart: Vec<Point>,
-    /// Deepest pool: its address feeds `pool_candles`.
-    #[serde(rename = "pool")]
+    #[serde(skip)]
     top_pool: Option<String>,
     #[serde(skip)]
     coin_id: Option<String>,
@@ -95,7 +93,7 @@ pub async fn load(state: &AppState, mint: &str, range: ChartRange) -> Result<Tok
         (Some(id), _) => cg.coin_chart(id, range.coin_days()).await.map(|v| parse_coin_chart(&v)),
         (None, Some(pool)) => {
             let (timeframe, limit) = range.pool_candles();
-            cg.pool_ohlcv(pool, timeframe, 1, limit).await.map(|v| parse_pool_chart(&v))
+            cg.pool_ohlcv(pool, timeframe, limit).await.map(|v| parse_pool_chart(&v))
         }
         (None, None) => Ok(vec![]),
     };
@@ -191,69 +189,11 @@ fn parse_pool_chart(body: &Value) -> Vec<Point> {
     points
 }
 
-/// Bars the token chart can show, as GeckoTerminal (timeframe, aggregate).
-fn pool_timeframe(interval: &str) -> Option<(&'static str, u32)> {
-    match interval {
-        "1m" => Some(("minute", 1)),
-        "5m" => Some(("minute", 5)),
-        "1h" => Some(("hour", 1)),
-        "1d" => Some(("day", 1)),
-        _ => None,
-    }
-}
-
-const POOL_CANDLES: u32 = 300;
-const POOL_CANDLES_TTL: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// OHLCV bars of a pool from GeckoTerminal, oldest first, cached for a minute.
-pub async fn pool_candles(state: &AppState, pool: &str, interval: &str) -> Result<Vec<Candle>> {
-    let (timeframe, aggregate) =
-        pool_timeframe(interval).ok_or_else(|| anyhow::anyhow!("unsupported interval {interval}"))?;
-    let key = format!("pool:candles:{pool}:{interval}");
-    let (cg, pool) = (state.coingecko.clone(), pool.to_owned());
-    state
-        .cache
-        .get_or_fetch(&state.redis, &key, POOL_CANDLES_TTL, move || async move {
-            Ok(parse_ohlcv(&cg.pool_ohlcv(&pool, timeframe, aggregate, POOL_CANDLES).await?))
-        })
-        .await
-}
-
-fn parse_ohlcv(body: &Value) -> Vec<Candle> {
-    let bar = |c: &Value| {
-        Some(Candle {
-            time: c[0].as_i64()?,
-            open: num(&c[1])?,
-            high: num(&c[2])?,
-            low: num(&c[3])?,
-            close: num(&c[4])?,
-            volume: num(&c[5]).unwrap_or_default(),
-        })
-    };
-    let mut candles: Vec<Candle> =
-        body["data"]["attributes"]["ohlcv_list"].as_array().into_iter().flatten().filter_map(bar).collect();
-    candles.sort_by_key(|c| c.time);
-    candles
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn pool_ohlcv_becomes_oldest_first_candles() {
-        let body = json!({"data": {"attributes": {"ohlcv_list": [
-            [120, 2.0, 3.0, 1.0, 2.5, 10.0],
-            [60, 1.0, 2.0, 0.5, 2.0, 5.0],
-            ["bad"]
-        ]}}});
-        let candles = parse_ohlcv(&body);
-        assert_eq!(candles.iter().map(|c| c.time).collect::<Vec<_>>(), [60, 120]);
-        assert_eq!((candles[1].open, candles[1].high, candles[1].low, candles[1].close), (2.0, 3.0, 1.0, 2.5));
-        assert_eq!(pool_timeframe("5m"), Some(("minute", 5)));
-        assert_eq!(pool_timeframe("4h"), None);
-    }
 
     fn token() -> Value {
         json!({

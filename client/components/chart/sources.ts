@@ -1,4 +1,4 @@
-// Candle sources: Phoenix perps (history + live SSE) and GeckoTerminal pools (history only).
+// Candle source for Phoenix perps: history + live SSE.
 import { api, type GetToken, type PerpVenue } from "@/lib/api";
 import { SERVER_URL } from "@/lib/config";
 
@@ -36,12 +36,5 @@ export function perpSource(getToken: GetToken, venue: PerpVenue, symbol: string)
         }
       }
     },
-  };
-}
-
-export function poolSource(getToken: GetToken, pool: string): CandleSource {
-  return {
-    key: `pool-${pool.replace(/[^A-Za-z0-9]/g, "")}`,
-    history: (interval) => api.poolCandles(getToken, pool, interval),
   };
 }

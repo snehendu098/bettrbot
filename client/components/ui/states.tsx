@@ -1,3 +1,5 @@
+import { ChevronDown } from "lucide-react";
+import Link from "next/link";
 import { cn } from "cn";
 
 export function SkeletonRows({ rows = 4, className }: { rows?: number; className?: string }) {
@@ -41,3 +43,21 @@ export function ErrorState({ what, onRetry }: { what: string; onRetry: () => voi
 export const Cmd = ({ children }: { children: React.ReactNode }) => (
   <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">{children}</code>
 );
+
+const more = "mx-auto mt-2 flex w-fit cursor-pointer items-center gap-1 rounded-full px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
+
+/** "View more" under a capped list: a link to the full page, or an in-place expand/collapse toggle. */
+export function MoreButton(props: { href: string } | { expanded: boolean; onToggle: () => void }) {
+  if ("href" in props)
+    return (
+      <Link href={props.href} className={more}>
+        View more
+      </Link>
+    );
+  return (
+    <button type="button" onClick={props.onToggle} aria-expanded={props.expanded} className={more}>
+      {props.expanded ? "Show less" : "View more"}
+      <ChevronDown className={cn("size-4 transition-transform", props.expanded && "rotate-180")} />
+    </button>
+  );
+}

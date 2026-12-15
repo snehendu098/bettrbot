@@ -17,10 +17,16 @@ export function useStoredFlag(key: string | null) {
     () => key !== null && localStorage.getItem(key) === "1",
     () => false,
   );
-  const set = useCallback(() => {
-    if (key === null) return;
-    localStorage.setItem(key, "1");
-    window.dispatchEvent(new Event(EVENT));
-  }, [key]);
-  return [value, set] as const;
+  const write = useCallback(
+    (on: boolean) => {
+      if (key === null) return;
+      if (on) localStorage.setItem(key, "1");
+      else localStorage.removeItem(key);
+      window.dispatchEvent(new Event(EVENT));
+    },
+    [key],
+  );
+  const set = useCallback(() => write(true), [write]);
+  const clear = useCallback(() => write(false), [write]);
+  return [value, set, clear] as const;
 }

@@ -31,6 +31,7 @@ fn venue_in(f: &Fake, state_dir: Option<std::path::PathBuf>) -> JupPredict {
         max_rps: Some(1000.0),
         state_dir,
         clob_url: format!("{}/clob", f.url),
+        data_url: format!("{}/data", f.url),
         gamma_url: format!("{}/gamma", f.url),
         ws_url: "ws://127.0.0.1:9/unused".into(),
     })
@@ -82,13 +83,13 @@ fn polymarket(m: &str, p: &str, b: &Value) -> Option<(u16, Value)> {
                 .map(|t| (t, json!({"BUY": "0.969", "SELL": "0.971"})))
                 .collect(),
         ),
-        ("GET", "/clob/prices-history") => (
+        ("GET", "/data/v2/prices-history") => (
             200,
-            json!({"history": [
-                {"t": 1_796_048_113, "p": 0.9615}, {"t": 1_796_048_412, "p": 0.97},
-                {"t": 1_796_049_000, "p": 0.9}]}),
+            json!({"data": [
+                {"timestamp": 1_796_048_113, "price": 0.9615}, {"timestamp": 1_796_048_412, "price": 0.97},
+                {"timestamp": 1_796_049_000, "price": 0.9}]}),
         ),
-        _ if p.starts_with("/clob") || p.starts_with("/gamma") => (404, json!({"error": p})),
+        _ if p.starts_with("/clob") || p.starts_with("/data") || p.starts_with("/gamma") => (404, json!({"error": p})),
         _ => return None,
     })
 }
@@ -395,6 +396,7 @@ async fn keyed_urls_never_leak_into_errors() {
         max_rps: Some(1000.0),
         state_dir: None,
         clob_url: format!("http://127.0.0.1:{port}"),
+        data_url: format!("http://127.0.0.1:{port}"),
         gamma_url: format!("http://127.0.0.1:{port}"),
         ws_url: format!("ws://127.0.0.1:{port}"),
     });

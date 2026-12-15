@@ -163,7 +163,8 @@ pub async fn execute(state: &AppState, request: &PredictRequest) -> Result<Recei
         &state.db,
         order_id,
         &PredictOutcome {
-            status: if fee.is_ok() { TradeStatus::Confirmed } else { TradeStatus::Failed },
+            // Landed onchain = confirmed; an uncharged fee is only noted in `error`.
+            status: TradeStatus::Confirmed,
             order_pubkey: order_pubkey.as_deref(),
             signature: Some(&signature),
             fee_signature: fee.as_ref().ok().map(String::as_str),

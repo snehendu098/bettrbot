@@ -32,6 +32,7 @@ export function Modal({ open, onOpenChange, title, description, children }: Prop
               }
             />
             <Dialog.Popup
+              data-lenis-prevent
               render={
                 <motion.div
                   className="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-sm rounded-3xl border bg-card p-6 shadow-2xl outline-none"

@@ -136,6 +136,8 @@ export type PerpPosition = {
   uPnl: number;
   margin: number;
   liqPx?: number;
+  takeProfit?: number;
+  stopLoss?: number;
 };
 
 /** Resting order on a venue. TP/SL legs carry a trigger `orderType` (take_profit_*, stop_*). */
@@ -212,20 +214,28 @@ export type TokenDetails = {
   geckoterminal_url: string | null;
   /** `t` is unix seconds. */
   chart: { t: number; price: number }[];
-  /** Top pool address (GeckoTerminal) for candles; null when there is none. */
-  pool?: string | null;
 };
 
-export type SwapAsset = "SOL" | "USDC";
-/** Jupiter quote for a SOL ⇄ USDC swap, as an unsigned base64 v0 tx for the user's wallet. */
+/** Jupiter quote for a token → token swap (UI units), as an unsigned base64 v0 tx for the user's wallet. */
 export type SwapQuote = {
-  from: SwapAsset;
-  to: SwapAsset;
+  from_mint: string;
+  to_mint: string;
   in_amount: number;
   out_amount: number;
   /** Least received after 0.5% slippage. */
   min_out: number;
+  to_decimals: number;
   transaction: string;
+};
+
+/** /tokens/search row (symbol match, CoinGecko meta). */
+export type TokenMatch = {
+  symbol: string;
+  name: string | null;
+  mint: string;
+  image: string | null;
+  liquidity_usd: number;
+  price_usd: number | null;
 };
 
 export class ApiError extends Error {
@@ -302,8 +312,6 @@ export const api = {
       t,
       `/perps/${venue}/candles?symbol=${encodeURIComponent(symbol)}&interval=${interval}${before ? `&before=${before}` : ""}`,
     ),
-  poolCandles: (t: GetToken, pool: string, interval: CandleInterval) =>
-    apiRequest<Candle[]>(t, `/tokens/pools/${encodeURIComponent(pool)}/candles?interval=${interval}`),
   /** What the bot would do with `text` (a command, as tweeted after the @mention). Never trades. */
   preview: (t: GetToken, text: string) => apiRequest<TradePreview>(t, "/preview", { method: "POST", body: JSON.stringify({ text }) }),
   /** Runs `text` through the bot pipeline for real. One key per confirm click (409 on reuse). */
@@ -312,8 +320,13 @@ export const api = {
   tokenDetails: (t: GetToken, mint: string, range: TokenRange) =>
     apiRequest<TokenDetails>(t, `/tokens/${encodeURIComponent(mint)}/details?range=${range}`),
   /** Fresh quote + tx each call (the blockhash expires); 400s carry display-ready text. */
-  swap: (t: GetToken, from: SwapAsset, amount: string, signal?: AbortSignal) =>
-    apiRequest<SwapQuote>(t, "/swap", { method: "POST", body: JSON.stringify({ from, amount }), signal }),
+  /** `amount`: UI units of `fromMint`. */
+  swap: (t: GetToken, fromMint: string, toMint: string, amount: string, signal?: AbortSignal) =>
+    apiRequest<SwapQuote>(t, "/swap", { method: "POST", body: JSON.stringify({ from_mint: fromMint, to_mint: toMint, amount }), signal }),
+  /** CoinGecko screen under the user's preset; 404 when CoinGecko doesn't know the token. */
+  tokenSafety: (t: GetToken, mint: string) => apiRequest<CoinGeckoCheck>(t, `/tokens/${encodeURIComponent(mint)}/safety`),
+  searchTokens: (t: GetToken, q: string, signal?: AbortSignal) =>
+    apiRequest<TokenMatch[]>(t, `/tokens/search?q=${encodeURIComponent(q)}`, { signal }),
   listPosts: (t: GetToken, params?: { limit?: number; before?: string }) => {
     const query = new URLSearchParams();
     if (params?.limit) query.set("limit", String(params.limit));
