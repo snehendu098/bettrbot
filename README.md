@@ -1,5 +1,7 @@
 # bettr
 
+![bettr: trade on Solana from your X timeline, powered by CoinGecko](assets/landing.png)
+
 **Trade Solana from your X timeline.** Tag [@bettrbot0](https://x.com/bettrbot0) with a short command. bettr checks the token with CoinGecko data, trades from your own wallet inside limits you set, and replies in the thread with the result and the Solscan link.
 
 ```
@@ -53,8 +55,8 @@ bettr closes that gap. The post *is* the order, and CoinGecko onchain data decid
 
 | | |
 |---|---|
-| [![A post tagging @bettrbot0 with "s b NVDA 0.02" and the bot's reply with the fill and the Solscan link](assets/x-trade.png)](https://x.com/brawlerarena/status/2132965354578288727) | ![bettrbot.xyz: the landing page above the web app's portfolio view, prices by CoinGecko](assets/landing.png) |
-| **Trade from a post.** `@bettrbot0 s b NVDA 0.02` and the bot's reply with the fill, the route and the Solscan link. [See the post](https://x.com/brawlerarena/status/2132965354578288727). | **Landing and web app.** Balance, chart and holdings priced by CoinGecko, with deposit, withdraw, swap and trade on X. |
+| [![A post tagging @bettrbot0 with "s b NVDA 0.02" and the bot's reply with the fill and the Solscan link](assets/x-trade.png)](https://x.com/brawlerarena/status/2132965354578288727) | [![A post tagging @bettrbot0 with "s b AAPL 0.05" and the bot's reply with the fill and the Solscan link](assets/x-trade-aapl.png)](https://x.com/brawlerarena/status/2132946673894920194) |
+| **Buy NVDA from a post.** `@bettrbot0 s b NVDA 0.02` and the bot's reply with the fill, the route and the Solscan link. [See the post](https://x.com/brawlerarena/status/2132965354578288727). | **Buy AAPL from a post.** `@bettrbot0 s b AAPL 0.05`, filled via Jupiter. [See the post](https://x.com/brawlerarena/status/2132946673894920194). |
 
 ## How CoinGecko API is used
 
