@@ -1,7 +1,9 @@
 .head {
   composes: section from "@/styles/shared.module.css";
-  height: 208px;
-  padding: 52px 44px 0;
+  padding: 96px 44px 88px;
+}
+.sub {
+  max-width: 440px;
 }
 .stories {
   display: grid;
@@ -56,7 +58,7 @@
 
 @media (max-width: 760px) {
   .head {
-    padding: 40px 20px 32px;
+    padding: 64px 20px 56px;
     height: auto;
   }
   .stories {

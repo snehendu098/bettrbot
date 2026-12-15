@@ -27,12 +27,12 @@ export function Hero() {
         <div className={s.text}>
           <h1 className={`${s.h1} ${shared.center}`}>
             <span className={s.line}>
-              <ShinyText color="#d6d6d6" shineColor="#ffffff" speed={3} delay={2}>
+              <ShinyText className={s.shiny} color="#d6d6d6" shineColor="#ffffff" speed={3} delay={2}>
                 Trade on {SOLANA_LOGO}
               </ShinyText>
             </span>
             <span className={`${s.line} ${s.dim}`}>
-              <ShinyText color="rgba(255,255,255,0.62)" shineColor="#ffffff" speed={3} delay={2}>
+              <ShinyText className={s.shiny} color="rgba(255,255,255,0.62)" shineColor="#ffffff" speed={3} delay={2}>
                 from your <XMark className={s.xMark} role="img" aria-label="X" /> timeline
               </ShinyText>
             </span>

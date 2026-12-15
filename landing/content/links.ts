@@ -1,5 +1,3 @@
-import { VENUES } from "./venues";
-
 export type Link = { label: string; href: string; external?: boolean };
 
 export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3002";
@@ -7,26 +5,15 @@ export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:30
 export const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000";
 export const DOCS_URL = process.env.NEXT_PUBLIC_DOCS_URL ?? "http://localhost:3001";
 export const docs = (slug = "") => `${DOCS_URL}/${slug}`;
+/** Install page for the browser extension (autocomplete + live previews on x.com). */
+export const EXTENSION_URL = docs("extension");
 
 export const BOT_HANDLE = "bettrbot0";
 export const X_URL = `https://x.com/${BOT_HANDLE}`;
+export const GITHUB_URL = "https://github.com/snehendu098/bettrbot";
 export const COINGECKO_API_URL = "https://www.coingecko.com/en/api";
 
-export const NAV_LINKS: Link[] = [
-  { label: "Venues", href: "/#venues" },
-  { label: "Safety", href: docs("safety") },
-  { label: "Docs", href: docs() },
-];
-
 export const FOOTER_COLUMNS: { title: string; links: Link[] }[] = [
-  {
-    title: "Venues",
-    links: [
-      { label: "Jupiter", href: VENUES.jupiter.url, external: true },
-      { label: "Phoenix", href: VENUES.phoenix.url, external: true },
-      { label: "Meteora", href: VENUES.meteora.url, external: true },
-    ],
-  },
   {
     title: "Resources",
     links: [

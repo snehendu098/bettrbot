@@ -81,6 +81,12 @@ struct Data<T> {
 }
 
 #[derive(Deserialize)]
+pub struct Subscription {
+    pub subscription_id: String,
+    pub webhook_id: String,
+}
+
+#[derive(Deserialize)]
 struct List<T> {
     #[serde(default = "Vec::new")]
     data: Vec<T>,
@@ -159,6 +165,27 @@ impl XClient {
             .send()
             .await?;
         Ok(parse::<Data<Webhook>>(res).await?.data.id)
+    }
+
+    pub async fn list_subscriptions(&self, bearer: &str) -> Result<Vec<Subscription>> {
+        let res = self
+            .http
+            .get(format!("{API_URL}/activity/subscriptions"))
+            .bearer_auth(bearer)
+            .send()
+            .await?;
+        Ok(parse::<List<Subscription>>(res).await?.data)
+    }
+
+    pub async fn delete_subscription(&self, bearer: &str, id: &str) -> Result<()> {
+        let res = self
+            .http
+            .delete(format!("{API_URL}/activity/subscriptions/{id}"))
+            .bearer_auth(bearer)
+            .send()
+            .await?;
+        parse::<Value>(res).await?;
+        Ok(())
     }
 
     /// Private events like mentions require the subscribed account's own user token.

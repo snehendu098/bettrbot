@@ -1,4 +1,4 @@
-import { docs } from "@/content/links";
+import { docs, EXTENSION_URL } from "@/content/links";
 import { STORIES } from "@/content/stories";
 import { external } from "@/lib/external";
 import shared from "@/styles/shared.module.css";
@@ -13,8 +13,12 @@ export function Stories() {
         <TextAnimate as="h2" className={shared.h2} by="line" animation="blurInUp" once>
           {"No need to open another app,\njust post it"}
         </TextAnimate>
+        <p className={`${shared.sub} ${s.sub}`}>
+          The bettr extension autocompletes your trade post and previews it live as you type on x.com.
+        </p>
         <div className={shared.buttons} style={{ marginTop: 22 }}>
           <a className={shared.pillLight} href={docs("quickstart")} {...external}>Make your first trade</a>
+          <a className={shared.pillDark} href={EXTENSION_URL} {...external}>Get the extension</a>
         </div>
       </section>
       <div className={s.stories}>

@@ -383,6 +383,11 @@ async fn register_webhook(db: &PgPool, x: &XClient, public_url: &str) -> Result<
     bot_state::set(db, bot_state::BOT_USERNAME, &bot.username).await?;
     println!("bot: @{} ({})", bot.username, bot.id);
 
+    // Subscriptions outlive their webhook and block re-subscribing, so drop them first.
+    for old in x.list_subscriptions(&bearer).await? {
+        println!("deleting old subscription {}", old.subscription_id);
+        x.delete_subscription(&bearer, &old.subscription_id).await?;
+    }
     for old in x.list_webhooks(&bearer).await? {
         println!(
             "deleting old webhook {} {}",
@@ -400,13 +405,10 @@ async fn register_webhook(db: &PgPool, x: &XClient, public_url: &str) -> Result<
     println!("webhook {webhook_id} -> {url}");
 
     for event_type in MENTION_EVENTS {
-        match x
-            .subscribe(&bot_token, event_type, &bot.id, &webhook_id)
+        x.subscribe(&bot_token, event_type, &bot.id, &webhook_id)
             .await
-        {
-            Ok(_) => println!("subscribed {event_type}"),
-            Err(error) => eprintln!("subscribe {event_type} failed: {error:#}"),
-        }
+            .with_context(|| format!("subscribe {event_type} failed"))?;
+        println!("subscribed {event_type}");
     }
     Ok(())
 }

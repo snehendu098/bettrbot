@@ -1,5 +1,7 @@
 .nav {
   composes: frame from "@/styles/shared.module.css";
+  position: relative;
+  z-index: 40;
   height: 77px;
   padding: 0 24px;
   display: grid;
@@ -9,11 +11,22 @@
   font-size: 13px;
 }
 .links {
+  position: relative;
   display: flex;
-  gap: 28px;
+  flex-direction: column;
+  align-items: center;
 }
-.link {
+.menuToggle {
+  display: none;
+  padding: 6px;
   color: #a3a3a3;
+  cursor: pointer;
+}
+/* phone menu drops below the bar, full frame width */
+.mobile {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
 }
 .right {
   justify-self: end;
@@ -30,6 +43,14 @@
   }
   .links {
     display: none;
+  }
+  .menuToggle {
+    display: block;
+  }
+  .nav:has(.mobile) {
+    height: auto;
+    padding-top: 14px;
+    row-gap: 14px;
   }
 }
 .home {

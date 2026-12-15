@@ -34,6 +34,11 @@
   display: block;
   line-height: 1.02;
 }
+/* ShinyText paints through a text-clipped background; give it room below the tight line box so descenders (y) aren't cut */
+.shiny {
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+}
 .dim {
   color: rgba(255, 255, 255, 0.7);
 }
