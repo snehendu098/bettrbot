@@ -1,8 +1,9 @@
 "use client";
 
 // One confirm step for every web trade: shows what the bot would do (/preview, plus the CoinGecko
-// screen for spot), then runs the same command server-side (/trade). No wallet popup: trades go
-// through the bot's delegate, under the user's trading rules.
+// screen for spot buys), then runs the same command server-side (/trade). No wallet popup: trades go
+// through the bot's delegate, under the user's trading rules. Sells don't wait on the preview: /trade
+// re-runs every guard (limits, fair price, fee floor), so the preview is informational for them.
 import { usePrivy } from "@privy-io/react-auth";
 import { CircleCheck, CircleX } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -29,6 +30,8 @@ export function ConfirmTrade({ intent, onClose }: { intent: TradeIntent | null; 
     </Modal>
   );
 }
+
+const isSell = (command: string) => /^s s /i.test(command);
 
 const failure = (e: unknown) =>
   e instanceof ApiError && e.status === 429
@@ -83,17 +86,22 @@ function Body({ command, onClose }: { command: string; onClose: () => void }) {
       </div>
     );
 
-  const ok = preview?.status === "ok";
+  const sell = isSell(command);
+  const previewFailed = !!previewError || (!!preview && preview.status !== "ok");
+  // buys need a clean preview; sells can go right away unless the preview came back with a problem
+  const canConfirm = sell ? !previewFailed : preview?.status === "ok";
   return (
     <div className="flex flex-col gap-4">
-      {preview ? (
-        <p className={cn("whitespace-pre-line rounded-2xl bg-muted/60 px-4 py-3 text-sm", !ok && "text-destructive")}>{preview.reply}</p>
+      {sell ? (
+        <SellPreview preview={preview} error={previewError} />
+      ) : preview ? (
+        <p className={cn("whitespace-pre-line rounded-2xl bg-muted/60 px-4 py-3 text-sm", preview.status !== "ok" && "text-destructive")}>{preview.reply}</p>
       ) : previewError ? (
         <p className="rounded-2xl bg-destructive/10 px-4 py-3 text-sm text-destructive">Couldn’t check this trade: {previewError}</p>
       ) : (
         <div className="h-16 animate-pulse rounded-2xl bg-muted" aria-label="Checking trade" />
       )}
-      {preview?.coingecko && <SafetyCheck check={preview.coingecko} sell={/^s s /i.test(command)} />}
+      {!sell && preview?.coingecko && <SafetyCheck check={preview.coingecko} />}
       <p className="text-xs text-muted-foreground">
         Same as tweeting{" "}
         <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
@@ -104,10 +112,21 @@ function Body({ command, onClose }: { command: string; onClose: () => void }) {
         <Button variant="outline" className="h-11 flex-1 cursor-pointer rounded-xl" onClick={onClose}>
           Cancel
         </Button>
-        <Button className="h-11 flex-1 cursor-pointer rounded-xl" disabled={!ok || sending} onClick={confirm}>
+        <Button className="h-11 flex-1 cursor-pointer rounded-xl" disabled={!canConfirm || sending} onClick={confirm}>
           {sending ? "Sending…" : "Confirm"}
         </Button>
       </div>
     </div>
+  );
+}
+
+/** Small inline line for sells: the quote once it arrives, or the reason the sell won't go through. */
+function SellPreview({ preview, error }: { preview: TradePreview | null; error: string | null }) {
+  if (error) return <p className="text-sm text-destructive">Couldn’t check this sell: {error}</p>;
+  if (!preview) return <p className="text-sm text-muted-foreground" aria-live="polite">Getting a quote…</p>;
+  return (
+    <p className={cn("whitespace-pre-line text-sm", preview.status !== "ok" && "text-destructive")} aria-live="polite">
+      {preview.reply}
+    </p>
   );
 }

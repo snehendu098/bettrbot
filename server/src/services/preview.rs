@@ -4,7 +4,7 @@
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::services::intent::{self, Intent};
+use crate::services::intent::{self, Intent, Side};
 use crate::services::perps::{self, PerpError, PerpRequest};
 use crate::services::replies;
 use crate::services::spot::{self, SpotError, SpotRequest};
@@ -65,9 +65,10 @@ async fn run(state: &AppState, user_id: Uuid, text: &str, dry_run: bool) -> Prev
     let mut coingecko = None;
     let (status, product, reply) = match intent {
         Intent::Spot(intent) => {
-            // Alongside the pipeline, so the safety card adds no latency. Previews only.
+            // Alongside the pipeline, so the safety card adds no latency. Buy previews only:
+            // sells are never blocked, so the card would only slow them down.
             let checks = async {
-                match dry_run {
+                match dry_run && intent.side == Side::Buy {
                     true => spot::coingecko_checks(state, user_id, &intent.token).await,
                     false => None,
                 }

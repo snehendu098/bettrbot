@@ -122,7 +122,7 @@ pub async fn quote(
     taker: &str,
 ) -> Result<Quote, SpotError> {
     let mint = resolve_mint(state, &intent.token).await?;
-    let market = load_market(state, &mint, preset).await?;
+    let market = load_market(state, &mint, preset, intent.side).await?;
     // Safety checks guard entries only: blocking a sell would trap the user in a risky token.
     // Sells still get the fair-price check below.
     if intent.side == Side::Buy && !market.verdict.is_allowed {
@@ -309,7 +309,7 @@ pub async fn coingecko_checks(state: &AppState, user_id: Uuid, token: &TokenRef)
         .flatten()
         .map_or(Preset::Balanced, |rules| rules.preset);
     let mint = resolve_mint(state, token).await.ok()?;
-    let market = load_market(state, &mint, preset).await.ok()?;
+    let market = load_market(state, &mint, preset, Side::Buy).await.ok()?;
     let price = market.token_usd.to_f64();
     Some(safety::checks(&market.info, market.pool.as_ref(), &market.signals, price, &market.verdict, chrono::Utc::now()))
 }
@@ -341,7 +341,7 @@ async fn holder_signals(state: &AppState, mint: &str) -> safety::Signals {
     })
 }
 
-async fn load_market(state: &AppState, mint: &str, preset: Preset) -> Result<Market, SpotError> {
+async fn load_market(state: &AppState, mint: &str, preset: Preset, side: Side) -> Result<Market, SpotError> {
     let cg = &state.coingecko;
     let mut info = cg
         .token_info(mint)
@@ -355,7 +355,13 @@ async fn load_market(state: &AppState, mint: &str, preset: Preset) -> Result<Mar
     info.symbol = info.symbol.trim_start_matches('$').to_owned();
     let (market, signals) = tokio::join!(
         async { tokio::try_join!(cg.token_pools(mint), cg.sol_price_usd(), cg.token_price_usd(mint)) },
-        holder_signals(state, mint)
+        // Holder checks only gate buys; sells skip the three extra calls.
+        async {
+            match side {
+                Side::Buy => holder_signals(state, mint).await,
+                Side::Sell => safety::Signals::default(),
+            }
+        }
     );
     let (pools, sol_usd, token_usd) = market?;
     let pool = pools.into_iter().max_by_key(|pool| pool.reserve_usd);
