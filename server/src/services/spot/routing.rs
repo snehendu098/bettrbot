@@ -8,10 +8,11 @@ pub enum Provider {
     Raydium,
     Orca,
     Meteora,
+    PumpSwap,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 4] = [Self::Jupiter, Self::Raydium, Self::Orca, Self::Meteora];
+    pub const ALL: [Provider; 5] = [Self::Jupiter, Self::Raydium, Self::Orca, Self::Meteora, Self::PumpSwap];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -19,6 +20,7 @@ impl Provider {
             Self::Raydium => "Raydium",
             Self::Orca => "Orca",
             Self::Meteora => "Meteora",
+            Self::PumpSwap => "PumpSwap",
         }
     }
 
@@ -30,6 +32,7 @@ impl Provider {
             Self::Raydium => &["Raydium", "Raydium CP", "Raydium CLMM"],
             Self::Orca => &["Whirlpool"],
             Self::Meteora => &["Meteora DLMM", "Meteora DAMM v2", "Meteora"],
+            Self::PumpSwap => &["Pump.fun Amm"],
         }
     }
 }
@@ -48,9 +51,9 @@ pub struct Route {
 }
 
 pub async fn quote_all(jupiter: &JupiterClient, params: &BuildParams<'_>) -> Vec<ProviderQuote> {
-    let [jup, ray, orca, met] = Provider::ALL.map(|provider| quote(jupiter, params, provider));
-    let (jup, ray, orca, met) = tokio::join!(jup, ray, orca, met);
-    vec![jup, ray, orca, met]
+    let [jup, ray, orca, met, pump] = Provider::ALL.map(|provider| quote(jupiter, params, provider));
+    let (jup, ray, orca, met, pump) = tokio::join!(jup, ray, orca, met, pump);
+    vec![jup, ray, orca, met, pump]
 }
 
 async fn quote(
