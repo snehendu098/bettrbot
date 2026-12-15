@@ -273,6 +273,9 @@ const TONE: Record<Preview["status"], { dot: string; label: string }> = {
 };
 
 function PreviewBody({ state, full }: { state: PreviewState; full: string }) {
+  const parsed = parseCommand(full);
+  // Safety checks never block a sell: the card is information there.
+  const isSell = parsed?.kind === "spot" && parsed.verb === "s";
   const { loading, data, error, est } = state;
   const tone = data ? (TONE[data.status] ?? TONE.invalid) : null;
   return (
@@ -298,7 +301,7 @@ function PreviewBody({ state, full }: { state: PreviewState; full: string }) {
       {est?.warn && <p className="text-[13px] font-semibold text-warning">{est.warn}</p>}
       {!loading && data?.coingecko && (
         <div className="mt-1.5">
-          <SafetyCheck key={full} check={data.coingecko} />
+          <SafetyCheck key={full} check={data.coingecko} sell={isSell} />
         </div>
       )}
       {data?.status === "not_set_up" && !loading && (

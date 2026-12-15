@@ -18,6 +18,7 @@ import { usePhone } from "@/hooks/use-phone";
 import { api, type TokenDetails, type TokenRange } from "@/lib/api";
 import { useApi } from "@/hooks/use-api";
 import { num, positive, spotBuy, spotSell } from "@/lib/commands";
+import { shareText } from "@/lib/units";
 import { BOT_USERNAME } from "@/lib/config";
 import { shortAddress, signedUsd, usd } from "@/lib/format";
 
@@ -31,6 +32,8 @@ export type TokenSheetTarget = {
   position?: string;
   /** Wallet balance, for selling. */
   balance?: number;
+  /** Token decimals: a percent chip fills the amount floored to these. */
+  decimals?: number;
   /** Cost basis and unrealized PnL of the holding, when known. */
   avgBuy?: number | null;
   pnl?: number | null;
@@ -310,7 +313,7 @@ export function TokenSheet({ target: open, onClose, onSwap, onTrade, onOpenWalle
 
             {/* The bot buys tokens with SOL, so SOL itself can't be bought or sold here. */}
             {onTrade && symbol !== "SOL" && (
-              <TradeForm key={target.mint} mint={target.mint} symbol={symbol} balance={target.balance} onTrade={onTrade} />
+              <TradeForm key={target.mint} mint={target.mint} symbol={symbol} balance={target.balance} decimals={target.decimals} onTrade={onTrade} />
             )}
 
             {/* Actions */}
@@ -346,17 +349,25 @@ const SELL_PRESETS = ["25%", "50%", "100%"] as const;
 const chip = (on: boolean) =>
   cn("h-8 flex-1 cursor-pointer rounded-full border text-xs font-medium transition-colors hover:bg-muted", on && "border-foreground bg-muted");
 
-/** Buy with SOL / sell a share or an amount, by mint (symbols can be ambiguous). */
-function TradeForm({ mint, symbol, balance, onTrade }: { mint: string; symbol: string; balance?: number; onTrade: (i: TradeIntent) => void }) {
-  const canSell = (balance ?? 0) > 0;
+type Share = (typeof SELL_PRESETS)[number];
+
+/**
+ * Buy with SOL / sell a share or an amount, by mint (symbols can be ambiguous). A percent chip fills
+ * the amount with that share of the balance and stays selected while the amount matches it; a chip
+ * still sends the percent (100% sells the exact balance, no dust).
+ */
+function TradeForm({ mint, symbol, balance = 0, decimals = 6, onTrade }: { mint: string; symbol: string; balance?: number; decimals?: number; onTrade: (i: TradeIntent) => void }) {
+  const canSell = balance > 0;
+  const shareOf = (p: Share) => shareText(balance, parseInt(p), decimals);
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [sol, setSol] = useState("0.1");
-  const [share, setShare] = useState<(typeof SELL_PRESETS)[number] | null>("100%");
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(() => (canSell ? shareOf("100%") : ""));
 
   const buy = positive(sol);
   const sellAmount = positive(amount);
-  const sell = share ?? (sellAmount !== undefined && sellAmount <= (balance ?? 0) ? sellAmount : undefined);
+  // Largest share first: on a tiny balance two shares can floor to the same text.
+  const share = [...SELL_PRESETS].reverse().find((p) => shareOf(p) === amount.trim()) ?? null;
+  const sell = share ?? (sellAmount !== undefined && sellAmount <= balance ? sellAmount : undefined);
   const command = side === "buy" ? buy !== undefined && spotBuy(mint, buy) : sell !== undefined && spotSell(mint, sell);
 
   return (
@@ -392,23 +403,18 @@ function TradeForm({ mint, symbol, balance, onTrade }: { mint: string; symbol: s
                 key={p}
                 type="button"
                 className={chip(share === p)}
-                onClick={() => {
-                  setShare(p);
-                  setAmount("");
-                }}
+                aria-pressed={share === p}
+                onClick={() => setAmount(shareOf(p))}
               >
                 {p}
               </button>
             ))}
           </div>
           <NumberField
-            label={`Or an amount (you hold ${balance!.toLocaleString(undefined, { maximumFractionDigits: 6 })})`}
+            label={`Or an amount (you hold ${shareOf("100%")})`}
             suffix={symbol}
             value={amount}
-            onChange={(v) => {
-              setAmount(v);
-              setShare(null);
-            }}
+            onChange={setAmount}
           />
         </>
       )}
@@ -417,7 +423,7 @@ function TradeForm({ mint, symbol, balance, onTrade }: { mint: string; symbol: s
         disabled={!command}
         onClick={() => command && onTrade({ command, title: side === "buy" ? `Buy ${symbol}` : `Sell ${symbol}` })}
       >
-        {side === "buy" ? `Buy ${symbol}` : `Sell ${share ?? symbol}${share ? ` of ${symbol}` : ""}`}
+        {side === "buy" ? `Buy ${symbol}` : share ? `Sell ${share} of ${symbol}` : sellAmount !== undefined ? `Sell ${amount.trim()} ${symbol}` : `Sell ${symbol}`}
       </Button>
     </section>
   );

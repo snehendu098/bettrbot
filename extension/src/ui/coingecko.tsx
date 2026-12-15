@@ -36,22 +36,26 @@ export function CoinGeckoAttribution({ variant = "full", label = "Data provided 
   );
 }
 
-const Check = ({ ok, info }: { ok: boolean; info?: boolean }) =>
+const Check = ({ ok, info, soft }: { ok: boolean; info?: boolean; soft?: boolean }) =>
   info ? (
     <span aria-hidden className="grid size-4 shrink-0 place-items-center">
       <span className="size-1.5 rounded-full bg-muted-foreground" />
     </span>
   ) : (
-    <span aria-hidden className={cn("grid size-4 shrink-0 place-items-center rounded-full text-[10px] font-bold", ok ? "bg-success/15 text-success" : "bg-destructive/15 text-destructive")}>
+    <span aria-hidden className={cn("grid size-4 shrink-0 place-items-center rounded-full text-[10px] font-bold", ok ? "bg-success/15 text-success" : soft ? "bg-warning/15 text-warning" : "bg-destructive/15 text-destructive")}>
       {ok ? "✓" : "✕"}
     </span>
   );
 
-/** The spot pre-trade screen: collapsed to one line when everything passed, open when anything failed. */
-export function SafetyCheck({ check }: { check: CoinGeckoCheck }) {
+/**
+ * The spot pre-trade screen: collapsed to one line when everything passed, open when anything failed.
+ * `sell`: checks never block a sell, so failures are amber information and the card starts closed.
+ */
+export function SafetyCheck({ check, sell }: { check: CoinGeckoCheck; sell?: boolean }) {
   const { rows, other } = safetyRows(check);
   const failed = rows.filter((r) => !r.ok).length + other.length;
-  const [open, setOpen] = useState(failed > 0);
+  const [open, setOpen] = useState(failed > 0 && !sell);
+  const bad = sell ? "text-warning" : "text-destructive";
   if (!rows.length && !other.length) return null;
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-border px-3 py-2.5">
@@ -68,17 +72,18 @@ export function SafetyCheck({ check }: { check: CoinGeckoCheck }) {
         </button>
       </div>
       {check.coingecko_price_usd != null && <p className="-mt-1 text-[12px] text-muted-foreground">CoinGecko price {usd(check.coingecko_price_usd)}</p>}
+      {sell && <p className="-mt-1 text-[12px] text-muted-foreground">For info: sells are never blocked by safety checks</p>}
       {!open ? (
-        <p className={cn("flex items-center gap-1.5 text-[13px] font-semibold", failed ? "text-destructive" : "text-success")}>
-          <Check ok={!failed} />
-          {failed ? `${failed} of ${rows.length + other.length} checks failed` : `Passed ${rows.length} CoinGecko checks`}
+        <p className={cn("flex items-center gap-1.5 text-[13px] font-semibold", failed ? bad : "text-success")}>
+          <Check ok={!failed} soft={sell} />
+          {failed ? `${failed} of ${rows.length + other.length} checks ${sell ? "flagged" : "failed"}` : `Passed ${rows.length} CoinGecko checks`}
         </p>
       ) : (
         <ul className="flex flex-col gap-1.5 text-[13px]">
           {rows.map((r) => (
             <li key={r.key}>
-              <span className={cn("flex items-center gap-1.5", !r.ok && "font-semibold text-destructive")}>
-                <Check ok={r.ok} info={r.info} />
+              <span className={cn("flex items-center gap-1.5", !r.ok && cn("font-semibold", bad))}>
+                <Check ok={r.ok} info={r.info} soft={sell} />
                 {r.label}
                 {r.gt && (
                   <a href={GT_URL} target="_blank" rel="noreferrer" className="pointer-events-auto" title="On-chain data: GeckoTerminal">
@@ -87,15 +92,15 @@ export function SafetyCheck({ check }: { check: CoinGeckoCheck }) {
                 )}
               </span>
               {r.reasons.map((reason) => (
-                <span key={reason} className="ml-5.5 block text-[12px] text-destructive">
+                <span key={reason} className={cn("ml-5.5 block text-[12px]", bad)}>
                   {reason}
                 </span>
               ))}
             </li>
           ))}
           {other.map((reason) => (
-            <li key={reason} className="flex items-center gap-1.5 font-semibold text-destructive">
-              <Check ok={false} />
+            <li key={reason} className={cn("flex items-center gap-1.5 font-semibold", bad)}>
+              <Check ok={false} soft={sell} />
               {reason}
             </li>
           ))}

@@ -123,8 +123,12 @@ test("context for the new commands", () => {
   expect(ctx("@bettrbot0 d b BONK ")).toMatchObject({ kind: "hint", text: "Total SOL to spend, e.g. 1" });
   expect(ctx("@bettrbot0 d b BONK 1 4 ")).toMatchObject({ kind: "hint" });
   expect(ctx("@bettrbot0 s b BONK $1")).toMatchObject({ kind: "amount", slot: "buy", q: "$1" });
-  expect(ctx("@bettrbot0 s b BONK 0.1 ")).toMatchObject({ kind: "hint" });
-  expect(ctx("@bettrbot0 p l SOL 10 5x ")).toMatchObject({ kind: "hint" });
+  expect(ctx("@bettrbot0 s b BONK 0.1 ")).toMatchObject({ kind: "option", product: "buy", subject: "BONK", used: [] });
+  expect(ctx("@bettrbot0 s b BONK 0.1 lim1 sli")).toMatchObject({ kind: "option", used: ["lim"], q: "sli" });
+  expect(ctx("@bettrbot0 s s BONK all ")).toMatchObject({ kind: "option", product: "sell" });
+  expect(ctx("@bettrbot0 p l SOL 10 5x ")).toMatchObject({ kind: "option", product: "perp", subject: "SOL", side: "l", used: [] });
+  expect(ctx("@bettrbot0 p s sol 10 5x tp+20% ")).toMatchObject({ kind: "option", side: "s", used: ["tp"] });
+  expect(ctx("@bettrbot0 p t SOL ")).toMatchObject({ kind: "option", product: "exits" });
   expect(ctx("@bettrbot0 p t so")).toMatchObject({ kind: "perp", q: "SO" });
   expect(ctx("@bettrbot0 copy ")).toMatchObject({ kind: "hint" });
 });

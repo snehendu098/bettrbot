@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { toBaseUnits } from "./units";
+import { shareText, toBaseUnits } from "./units";
 
 test("converts UI amounts to base units exactly", () => {
   expect(toBaseUnits("1.5", 6)).toBe(1_500_000n);
@@ -15,4 +15,14 @@ test("rejects bad input and excess precision", () => {
   expect(() => toBaseUnits("", 6)).toThrow();
   expect(() => toBaseUnits("1e5", 6)).toThrow();
   expect(() => toBaseUnits("-1", 6)).toThrow();
+});
+
+test("shareText: exact share of a balance, floored to decimals", () => {
+  expect(shareText(0.018297, 50, 9)).toBe("0.0091485");
+  expect(shareText(0.018297, 100, 9)).toBe("0.018297");
+  expect(shareText(0.018297, 50, 6)).toBe("0.009148"); // floored, never rounded up
+  expect(shareText(0.018297, 25, 6)).toBe("0.004574");
+  expect(shareText(1250000, 25, 5)).toBe("312500");
+  expect(shareText(0.1 + 0.2, 100, 9)).toBe("0.3"); // float noise gone
+  expect(shareText(0.000001, 25, 6)).toBe("0");
 });

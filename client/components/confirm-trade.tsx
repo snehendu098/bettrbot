@@ -93,7 +93,7 @@ function Body({ command, onClose }: { command: string; onClose: () => void }) {
       ) : (
         <div className="h-16 animate-pulse rounded-2xl bg-muted" aria-label="Checking trade" />
       )}
-      {preview?.coingecko && <SafetyCheck check={preview.coingecko} />}
+      {preview?.coingecko && <SafetyCheck check={preview.coingecko} sell={/^s s /i.test(command)} />}
       <p className="text-xs text-muted-foreground">
         Same as tweeting{" "}
         <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">

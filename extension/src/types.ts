@@ -8,7 +8,7 @@ export type Token = {
   price_sol: number | null;
 };
 /** Phoenix market; `min_size` is the smallest order in coins. */
-export type PerpMarket = { symbol: string; max_leverage: number | null; price: number | null; min_size: number | null };
+export type PerpMarket = { symbol: string; max_leverage: number | null; price: number | null; min_size: number | null; image?: string | null };
 export type Holding = { mint: string; symbol: string; image: string | null; balance: number; decimals: number; price_usd: number; value_usd: number };
 export type Holdings = {
   total_usd: number;

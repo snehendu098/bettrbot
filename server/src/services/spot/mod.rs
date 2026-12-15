@@ -123,7 +123,9 @@ pub async fn quote(
 ) -> Result<Quote, SpotError> {
     let mint = resolve_mint(state, &intent.token).await?;
     let market = load_market(state, &mint, preset).await?;
-    if !market.verdict.is_allowed {
+    // Safety checks guard entries only: blocking a sell would trap the user in a risky token.
+    // Sells still get the fair-price check below.
+    if intent.side == Side::Buy && !market.verdict.is_allowed {
         return Err(SpotError::Blocked {
             symbol: market.info.symbol,
             reasons: market.verdict.reasons,
@@ -344,7 +346,11 @@ async fn load_market(state: &AppState, mint: &str, preset: Preset) -> Result<Mar
     let mut info = cg
         .token_info(mint)
         .await
-        .map_err(|_| SpotError::TokenNotFound(mint.to_owned()))?;
+        .map_err(|error| match error.to_string().contains("404") {
+            true => SpotError::TokenNotFound(mint.to_owned()),
+            // Rate limits and outages are ours to retry, not a missing token.
+            false => SpotError::Internal(error),
+        })?;
     // Replies add their own `$`; some onchain symbols already carry one ($WIF).
     info.symbol = info.symbol.trim_start_matches('$').to_owned();
     let (market, signals) = tokio::join!(

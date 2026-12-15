@@ -15,7 +15,7 @@ import {
   usd,
   usdBuyEstimate,
 } from "./estimate";
-import { amountOf, type Command, type Context, LEVERAGES, TEMPLATES } from "./parse";
+import { amountOf, type Command, type Context, LEVERAGES, type OptionKey, TEMPLATES } from "./parse";
 import type { Holdings, PerpMarket, Token } from "./types";
 import { cn } from "./ui/cn";
 import { Badge } from "./ui/components";
@@ -37,7 +37,7 @@ export type Item = {
 export function slotLabel(ctx: Exclude<Context, { kind: "hint" }>): string {
   if (ctx.kind === "amount")
     return { buy: "Enter SOL, or $ for USD", sell: `Enter ${ctx.subject.toUpperCase()} to sell`, margin: "Enter margin in USD" }[ctx.slot];
-  return { template: "commands", token: "tokens", perp: "perp markets", leverage: "Pick leverage" }[ctx.kind];
+  return { template: "commands", token: "tokens", perp: "perp markets", leverage: "Pick leverage", option: "Optional: add to the order" }[ctx.kind];
 }
 
 const SOL_MINT = "So11111111111111111111111111111111111111112";
@@ -119,9 +119,9 @@ function TokenLogo({ src, label }: { src: string | null; label: string }) {
   return <img src={src} alt="" className="size-8 shrink-0 rounded-full bg-muted object-cover" onError={() => setBroken(true)} />;
 }
 
-const PerpLogo = ({ coin }: { coin: string }) => (
+const PerpLogo = ({ coin, image }: { coin: string; image?: string | null }) => (
   <span className="relative shrink-0">
-    <Monogram label={coin} />
+    <TokenLogo src={image ?? null} label={coin} />
     <img src={phoenix} alt="Phoenix" title="Phoenix" className="absolute -right-0.5 -bottom-0.5 size-3.5 rounded-full ring-2 ring-background" />
   </span>
 );
@@ -177,7 +177,7 @@ export async function suggest(ctx: Exclude<Context, { kind: "hint" }>): Promise<
           id: m.symbol,
           title: m.symbol,
           subtitle: `Phoenix${m.max_leverage ? ` · up to ${m.max_leverage}x` : ""}`,
-          logo: <PerpLogo coin={m.symbol} />,
+          logo: <PerpLogo coin={m.symbol} image={m.image} />,
           right: m.price !== null && muted(usd(m.price)),
           text: `${m.symbol} `,
         }));
@@ -208,7 +208,56 @@ export async function suggest(ctx: Exclude<Context, { kind: "hint" }>): Promise<
 
     case "amount":
       return amountItems(ctx);
+
+    case "option":
+      return optionItems(ctx);
   }
+}
+
+/** A price as a command word: 3 significant digits, never in exponent form. */
+const priceWord = (n: number) => {
+  const s = String(Number(n.toPrecision(3)));
+  return s.includes("e") ? n.toFixed(12).replace(/0+$/, "") : s;
+};
+
+/** Options after a full command, each offered until it's used, with a value to edit. */
+async function optionItems(ctx: Extract<Context, { kind: "option" }>): Promise<Item[] | CallError> {
+  let price: number | null = null;
+  if (ctx.product === "perp") {
+    const list = await loadPerps();
+    if (typeof list === "string") return list;
+    price = list.find((m) => m.symbol === ctx.subject)?.price ?? null;
+  } else if (ctx.product === "buy" && ctx.subject.toLowerCase() !== "this") price = (await tokenFor(ctx.subject))?.price_usd ?? null;
+
+  const at = (f: number) => (price ? priceWord(price * f) : null);
+  const long = ctx.side === "l";
+  type Opt = { key: OptionKey; text: string | null; title: string; subtitle: string };
+  const byProduct: Record<typeof ctx.product, Opt[]> = {
+    buy: [
+      { key: "lim", text: at(0.9) && `lim${at(0.9)}`, title: "Limit buy", subtitle: "Wait until the price drops to this" },
+      { key: "mc", text: "mc1m", title: "Market-cap buy", subtitle: "Wait until market cap reaches this (k / m / b)" },
+      { key: "tp", text: at(2) && `tp${at(2)}`, title: "Take profit", subtitle: "Sell it all at this price after buying" },
+      { key: "sl", text: at(0.5) && `sl${at(0.5)}`, title: "Stop loss", subtitle: "Sell it all at this price after buying" },
+      { key: "slip", text: "slip2%", title: "Max slippage", subtitle: "Capped by your trading rules" },
+    ],
+    sell: [{ key: "slip", text: "slip2%", title: "Max slippage", subtitle: "Capped by your trading rules" }],
+    perp: [
+      { key: "lim", text: at(long ? 0.98 : 1.02) && `lim${at(long ? 0.98 : 1.02)}`, title: "Limit order", subtitle: `Open only at this price (now ${price ? usd(price) : "unknown"})` },
+      { key: "tp", text: "tp+20%", title: "Take profit", subtitle: "A price, or a move from entry" },
+      { key: "sl", text: "sl-10%", title: "Stop loss", subtitle: "A price, or a move from entry" },
+      { key: "ts", text: "ts3%", title: "Trailing stop", subtitle: "Close after this drop from the best price (under 50%)" },
+    ],
+    exits: [
+      { key: "tp", text: "tp+20%", title: "Take profit", subtitle: "A price, or a move from entry" },
+      { key: "sl", text: "sl-10%", title: "Stop loss", subtitle: "A price, or a move from entry" },
+    ],
+  };
+  const opts = byProduct[ctx.product];
+  // lim and mc can't be combined on a buy.
+  const blocked = new Set<OptionKey>([...ctx.used, ...(ctx.used.includes("lim") ? ["mc" as const] : []), ...(ctx.used.includes("mc") ? ["lim" as const] : [])]);
+  return opts
+    .filter((o): o is Opt & { text: string } => !!o.text && !blocked.has(o.key) && o.text.startsWith(ctx.q))
+    .map((o) => ({ id: o.key, title: o.text, subtitle: `${o.title} · ${o.subtitle}`, text: `${o.text} ` }));
 }
 
 async function amountItems(ctx: Extract<Context, { kind: "amount" }>): Promise<Item[] | CallError> {

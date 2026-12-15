@@ -1,6 +1,7 @@
 //! Endpoints for the browser extension's composer co-pilot. None of them trade.
 
 use axum::Json;
+use futures_util::StreamExt;
 use axum::extract::{Query, State};
 use desk_model::Venue as _;
 use serde::{Deserialize, Serialize};
@@ -96,6 +97,8 @@ pub struct PerpMarket {
     price: Option<f64>,
     /// Smallest order in coins; margin × leverage / price must reach it.
     min_size: Option<f64>,
+    /// CoinGecko logo; `None` when CoinGecko doesn't list the coin.
+    image: Option<String>,
 }
 
 /// Perp autocomplete: Phoenix markets as users type them ("SOL", not "SOL-PERP").
@@ -106,17 +109,20 @@ pub async fn perp_markets(State(state): State<AppState>, caller: Caller) -> AppR
     let (markets, tickers) = tokio::join!(phoenix.markets(), phoenix.tickers());
     let markets = markets.map_err(anyhow::Error::from)?;
     let tickers = tickers.unwrap_or_default();
-    Ok(Json(
-        markets
-            .into_iter()
-            .map(|m| PerpMarket {
-                price: tickers.iter().find(|t| t.market_id == m.id).map(|t| t.last),
-                symbol: coin_symbol(&m.symbol),
-                max_leverage: m.max_leverage,
-                min_size: m.min_size,
-            })
-            .collect(),
-    ))
+    // Logos are cached 7 days per coin, so only a cold cache costs CoinGecko calls (bounded).
+    let rows = futures_util::stream::iter(markets)
+        .map(|m| {
+            let (state, price) = (&state, tickers.iter().find(|t| t.market_id == m.id).map(|t| t.last));
+            async move {
+                let symbol = coin_symbol(&m.symbol);
+                let image = crate::services::perps::coin_image(state, &symbol).await;
+                PerpMarket { price, symbol, max_leverage: m.max_leverage, min_size: m.min_size, image }
+            }
+        })
+        .buffered(8)
+        .collect()
+        .await;
+    Ok(Json(rows))
 }
 
 #[derive(Deserialize)]

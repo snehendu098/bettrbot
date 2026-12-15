@@ -61,6 +61,7 @@ function SpotTable({ tokens, venues, onOpen, limit }: SpotTableProps) {
             name: t.name,
             image: t.image,
             balance: t.balance,
+            decimals: t.decimals,
             position: `You hold ${amount(t.balance)} ${t.symbol} ≈ ${usd(t.value_usd)}`,
             avgBuy: t.avg_buy_usd,
             pnl: t.unrealized_pnl_usd,

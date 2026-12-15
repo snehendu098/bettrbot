@@ -39,7 +39,15 @@ export type Context =
   | { kind: "perp"; q: string; start: number; end: number }
   | { kind: "leverage"; q: string; symbol: string; side: "l" | "s"; margin: number | null; start: number; end: number }
   | { kind: "amount"; slot: AmountSlot; subject: string; q: string; start: number; end: number }
+  | { kind: "option"; product: OptionProduct; subject: string; side: "l" | "s"; used: OptionKey[]; q: string; start: number; end: number }
   | { kind: "hint"; text: string };
+
+/** Optional words after a full command: spot buy/sell options, perp open options, perp exits (`p t`). */
+export type OptionProduct = "buy" | "sell" | "perp" | "exits";
+export type OptionKey = "slip" | "lim" | "mc" | "tp" | "sl" | "ts" | "venue";
+/** Which option a typed word is (`slip` before `sl`); null for anything else. */
+export const optionKey = (w: string): OptionKey | null =>
+  (["slip", "lim", "mc", "tp", "sl", "ts"] as const).find((p) => w.toLowerCase().startsWith(p)) ?? (/^[a-z]+$/i.test(w) ? "venue" : null);
 
 /** buy = SOL to spend · sell = tokens to sell · margin = perp USD margin. */
 export type AmountSlot = "buy" | "sell" | "margin";
@@ -58,8 +66,6 @@ function commandStart(before: string): number | null {
   return at;
 }
 
-const BUY_OPTIONS = "Optional: slip2% · lim<price> or mc1m · tp<price> sl<price>";
-const PERP_OPTIONS = "Optional: lim<price> · tp+20% sl-10% · ts3% · pac|phx";
 
 export function parseContext(before: string): Context | null {
   const at = commandStart(before);
@@ -72,6 +78,16 @@ export function parseContext(before: string): Context | null {
   const [product, verb] = words.map((w) => w.toLowerCase());
   const n = words.length;
   const end = before.length;
+  const option = (product: OptionProduct, subject: string, from: number, side: "l" | "s" = "l"): Context => ({
+    kind: "option",
+    product,
+    subject,
+    side,
+    used: words.slice(from).map(optionKey).filter((k): k is OptionKey => k !== null),
+    q: partial.toLowerCase(),
+    start: partialStart,
+    end,
+  });
   const token = (): Context => (partial ? { kind: "token", q: partial.replace(/^\$/, ""), start: partialStart, end } : { kind: "hint", text: "Token symbol, contract address, or this" });
 
   // "@bettrbot0 ", "@bettrbot0 s", "@bettrbot0 s " → command templates.
@@ -87,7 +103,7 @@ export function parseContext(before: string): Context | null {
   if (product === "s" && (verb === "b" || verb === "s")) {
     if (n === 2) return token();
     if (n === 3) return { kind: "amount", slot: verb === "b" ? "buy" : "sell", subject: words[2].replace(/^\$/, ""), q: partial, start: partialStart, end };
-    return { kind: "hint", text: verb === "b" ? BUY_OPTIONS : "Optional: slip2%" };
+    return option(verb === "b" ? "buy" : "sell", words[2].replace(/^\$/, ""), 4);
   }
 
   if (product === "d" && verb === "x") return n === 2 ? token() : null;
@@ -100,12 +116,12 @@ export function parseContext(before: string): Context | null {
     if (n === 2) return { kind: "perp", q: partial.replace(/^\$/, "").toUpperCase(), start: partialStart, end };
     if (verb === "c") return n === 3 ? { kind: "hint", text: "Optional: 50% · venue pac or phx" } : null;
     if (verb === "x") return n === 3 ? { kind: "hint", text: "Optional venue: pac or phx" } : null;
-    if (verb === "t") return { kind: "hint", text: "tp<price> or tp+20% · sl<price> or sl-10%" };
+    if (verb === "t") return option("exits", words[2].replace(/^\$/, "").toUpperCase(), 3);
     const side = verb as "l" | "s";
     const coin = words[2].replace(/^\$/, "").toUpperCase();
     if (n === 3) return { kind: "amount", slot: "margin", subject: coin, q: partial, start: partialStart, end };
     if (n === 4) return { kind: "leverage", q: partial.toLowerCase(), symbol: coin, side, margin: amountOf(words[3]), start: partialStart, end };
-    return { kind: "hint", text: PERP_OPTIONS };
+    return option("perp", coin, 5, side);
   }
 
   return null;

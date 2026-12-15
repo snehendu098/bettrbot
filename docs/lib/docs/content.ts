@@ -39,7 +39,7 @@ export const PAGES: DocPage[] = [
       },
       { h: "What happens after you post" },
       {
-        p: "1. The bot reads the command after the mention.\n2. Your **rules** are checked: per-trade and per-day caps, and your safety preset.\n3. **CoinGecko** onchain data decides if the trade is safe: liquidity, pool age, holders and smart-money signals, mint and freeze authority, honeypot flags, fair price.\n4. The trade is signed by your scoped signer and sent on Solana.\n5. The bot replies in the thread with the fill, or with the reasons it said no.",
+        p: "1. The bot reads the command after the mention.\n2. Your **rules** are checked: per-trade and per-day caps, and your safety preset.\n3. On a buy, **CoinGecko** onchain data decides if the token is safe: liquidity, pool age, holders and smart-money signals, mint and freeze authority, honeypot flags, fair price. Sells only get the fair-price check, so you can always exit.\n4. The trade is signed by your scoped signer and sent on Solana.\n5. The bot replies in the thread with the fill, or with the reasons it said no.",
       },
       { note: "bettr never holds your keys. The bot signs only through a key-quorum signer you add, and only within your rules." },
       { h: "Where to go next" },
@@ -91,6 +91,9 @@ export const PAGES: DocPage[] = [
       { h: "Safety presets" },
       { p: "One choice sets the token checks, slippage, max leverage and liquidation buffer." },
       {
+        note: "Token checks (liquidity, pool age, holders, mint and freeze authority, launchpad, score, smart-money signals, honeypot) block **buys only**. Sells are never blocked by them, so you can always exit a risky token.",
+      },
+      {
         table: [
           ["", "Strict", "Balanced", "Degen"],
           ["Min pool liquidity", "$100k", "$20k", "warn only"],
@@ -102,7 +105,7 @@ export const PAGES: DocPage[] = [
           ["Launchpad bonding curve", "blocked", "allowed", "allowed"],
           ["Min GeckoTerminal score", "50", "—", "—"],
           ["Slippage (tighten per trade with `slip<n>%`)", "1%", "3%", "10%"],
-          ["Max deviation from CoinGecko price", "2%", "5%", "15%"],
+          ["Max deviation from CoinGecko price (buys and sells)", "2%", "5%", "15%"],
           ["Max perp leverage", "2x", "5x", "venue max"],
           ["Liquidation buffer (daily moves)", "3×", "1.5×", "—"],
         ],
@@ -110,6 +113,10 @@ export const PAGES: DocPage[] = [
       { h: "Smart-money signals" },
       {
         p: "Every buy also reads who holds and trades the token, from CoinGecko onchain data. The **largest single holder** excludes pools and exchanges. The **holder-count drop** compares today with 7 days ago. **Top traders sold out N/10** is shown for context and never blocks. Missing data never blocks a trade. See [CoinGecko data](/coingecko).",
+      },
+      { h: "What sells still check" },
+      {
+        p: "A sell is checked for a fair price against CoinGecko, your balance, and the minimum size: a trade worth less than the $0.05 fee is refused.",
       },
       { h: "When a trade is blocked" },
       {
@@ -139,12 +146,15 @@ export const PAGES: DocPage[] = [
         p: "As a reply, `this` means the token named in the post you reply to. That post must name exactly one token, as a cashtag or a mint. If it names none or several, nothing is traded.",
       },
       { code: `${BOT} s b this 0.1` },
+      {
+        note: "`this` and `s x` work from X only. In the extension and the web app, the preview reads *Tweet this to run it*, followed by the command.",
+      },
       { h: "Options" },
       { p: "Options go after the amount, in any order, each at most once." },
       {
         table: [
           ["Option", "On", "Means"],
-          ["`slip<n>%`", "buys and sells", "Slippage for this trade. It can tighten your preset's slippage, never loosen it"],
+          ["`slip<n>%`", "buys and sells", "Slippage for this trade. Looser than your preset is capped at the preset, without a mention"],
           ["`lim<price>`", "buys", "Wait until the CoinGecko price is at or below `<price>`, then buy"],
           ["`mc<cap>`", "buys", "Wait until market cap is at or above `<cap>`, then buy. Takes `k`, `m` or `b`, e.g. `mc1m`"],
           ["`tp<price>`", "buys", "Take profit on the amount bought"],
@@ -152,7 +162,7 @@ export const PAGES: DocPage[] = [
         ],
       },
       {
-        p: "`lim` and `mc` can't be combined. `tp` and `sl` form a pair: when one fires, the other is cancelled. Waiting buys and exits are covered in [Waiting orders](/waiting-orders).",
+        p: "`lim` and `mc` can't be combined. `tp` and `sl` form a pair: when one fires, the other is cancelled. They sell exactly the amount the buy got: if you sold part of it by hand, the exit fails instead of selling the rest. Waiting buys and exits are covered in [Waiting orders](/waiting-orders).",
       },
       {
         code: `${BOT} s b BONK 0.1 slip1%\n${BOT} s b BONK 0.1 lim0.00002\n${BOT} s b WIF 0.5 mc1m\n${BOT} s b BONK 0.1 tp0.00004 sl0.00001`,
@@ -249,7 +259,18 @@ export const PAGES: DocPage[] = [
       { h: "Stop a plan" },
       { code: `${BOT} d x BONK` },
       {
-        p: "A plan also stops by itself after 3 failed buys in a row. Each buy runs through your rules and safety checks like any other trade.",
+        p: "Each buy runs through your rules and safety checks like any other trade, and replies in the thread. A failed buy is skipped; after 3 failed buys in a row the plan stops.",
+      },
+      {
+        table: [
+          ["When", "Reply ends with"],
+          ["A buy fills", "DCA 2/4."],
+          ["A buy is skipped", "DCA 3/4, buy skipped: <reason>"],
+          ["Third failure in a row", "DCA 3/4 stopped after 3 failed buys: <reason>"],
+        ],
+      },
+      {
+        note: "DCA works from X only. In the extension and the web app, the preview reads *Tweet this to run it*, followed by the command.",
       },
       { h: "All DCA commands" },
       {
@@ -269,9 +290,34 @@ export const PAGES: DocPage[] = [
       {
         p: "Spot `lim` and `mc` buys, spot `tp`/`sl` exits, perp trailing stops and DCA plans don't fill right away. They wait, and the bot checks them for you.",
       },
+      { h: "Placing one" },
+      {
+        p: "A waiting buy runs every check first, as if you were buying now: rules, caps, CoinGecko safety, the route and your balance. If any fails, nothing is placed and the reply says why.",
+      },
+      {
+        table: [
+          ["Order", "Reply when placed"],
+          ["`lim`", "Limit set: buy 0.1 SOL of $BONK at ≤$0.00002. Expires in 7d. Id 3F2A."],
+          ["`mc`", "Limit set: buy 0.5 SOL of $WIF once market cap ≥$1M. Expires in 7d. Id 7KQ9."],
+        ],
+      },
+      { p: "In the extension and the web app, the preview reads *Would wait until price ≤$0.00002 (up to 7d), then buy …*" },
       { h: "How they're checked" },
       {
         p: "1. Every 15 seconds or so, against CoinGecko prices (spot) or Phoenix marks (perps).\n2. When one fires, it re-runs your rules, daily caps, CoinGecko safety checks and wallet policy, as if you had just posted it.\n3. The bot replies in the original thread when it fires.",
+      },
+      {
+        table: [
+          ["Fired by", "Reply starts with"],
+          ["`lim`", "Limit hit:"],
+          ["`mc`", "Market cap hit:"],
+          ["`tp`", "Take profit hit:"],
+          ["`sl`", "Stop loss hit:"],
+          ["`ts`", "Trailing stop hit:"],
+        ],
+      },
+      {
+        p: "Spot `tp` and `sl` sell exactly the amount the buy got. If you sold part of it by hand, that exit fails instead of selling the rest.",
       },
       { h: "Limits" },
       {
@@ -285,6 +331,7 @@ export const PAGES: DocPage[] = [
       { h: "Ids and cancelling" },
       { p: "Each reply shows a 4-character Id, like `3F2A`. Cancel from the **Orders** list in the web app, or post:" },
       { code: `${BOT} s x BONK     # waiting spot orders\n${BOT} d x BONK     # a DCA plan\n${BOT} p x SOL      # resting perp orders` },
+      { p: "If an order fired before you cancelled it, the app shows *Already triggered or gone*." },
       { note: "Trailing stops poll rather than stream, so a fast move can slip a few percent before the close." },
     ],
   },
@@ -298,6 +345,12 @@ export const PAGES: DocPage[] = [
       { code: `${BOT} copy\n${BOT} copy 0.5x\n${BOT} copy $5` },
       {
         p: "Reply to any executed bettr trade, the command post or the bot's receipt. You make the same trade from **your** wallet, with **your** rules, caps and safety checks. Scale it with `0.1x` to `10x`, or set a dollar size. Percent sells and closes copy as they are.",
+      },
+      {
+        p: "A copied perp keeps the original's options, like a limit price or exits. `copy $5` sets $5 of margin on an open, and works on buys and opens only. Copy the original trade, not another copy.",
+      },
+      {
+        note: "Copy works from X only. In the extension and the web app, the preview reads *Tweet this to run it*, followed by the command.",
       },
       { h: "One click in the extension" },
       {
@@ -327,7 +380,7 @@ export const PAGES: DocPage[] = [
     lead: "Ask the bot about your account. Nothing is signed.",
     body: [
       { code: `${BOT} bal\n${BOT} pos\n${BOT} pnl\n${BOT} orders\n${BOT} help` },
-      { p: "Post one word with the mention. The bot replies in the thread." },
+      { p: "Post one word with the mention. The bot replies in the thread. These also preview in the web app and the extension." },
       {
         cmds: [
           { cmd: "bal · balance", does: "Wallet balance" },
@@ -350,7 +403,7 @@ export const PAGES: DocPage[] = [
       },
       { h: "Safety checks on every buy" },
       {
-        p: "Liquidity, pool age, holder concentration, mint and freeze authority, honeypot flags and fair price, plus smart-money signals:",
+        p: "Liquidity, pool age, holder concentration, mint and freeze authority, honeypot flags and fair price, plus smart-money signals. These block buys only; sells get the fair-price check, so you can always exit.",
       },
       {
         table: [
@@ -410,6 +463,7 @@ export const PAGES: DocPage[] = [
       {
         code: `s b <token>|this <sol>|$<usd> [lim<price>|mc<cap>] [tp<price>] [sl<price>] [slip<n>%]\ns s <token>|this <amount>|<n>%|all [slip<n>%]\ns x <token>\n\np l|s <coin> <usd> <lev>x [lim<price>] [tp<exit>] [sl<exit>] [ts<n>%] [pac|phx]\np c <coin> [<n>%] [pac|phx]\np t <coin> [tp<exit>] [sl<exit>] [pac|phx]\np x <coin> [pac|phx]\n\nd b <token> <sol total> <buys> <every>\nd x <token>\n\ncopy [<n>x|$<usd>]\n\nbal · pos · pnl · orders · help`,
       },
+      { note: "`this`, `s x`, `d b`, `d x` and `copy` run from X only. Spot and perp trades also run from the web app." },
       { h: "Rules" },
       {
         table: [
@@ -423,7 +477,7 @@ export const PAGES: DocPage[] = [
           ["Percent", "Above `0%`, at most `100%`"],
           ["`<exit>`", "A price, or `+<n>%` / `-<n>%` from entry, under 100%"],
           ["Trailing stop", "`ts<n>%`, above 0% and under 50%"],
-          ["Slippage", "`slip<n>%`, above 0% and at most 50%; never looser than your preset"],
+          ["Slippage", "`slip<n>%`, above 0% and at most 50%; capped at your preset"],
           ["Market cap", "`mc<cap>` with optional `k`, `m` or `b`"],
           ["DCA", "2 to 48 buys, every 5m to 7d"],
           ["Copy size", "`0.1x` to `10x`, or `$<usd>`"],
@@ -463,6 +517,23 @@ export const PAGES: DocPage[] = [
       },
       {
         p: "A command that parses can still be refused by your limits or the safety checks. Those replies list the reasons. See [Safety & limits](/safety).",
+      },
+      { h: "Trade replies" },
+      { p: "Other refusals, for commands that read fine:" },
+      {
+        table: [
+          ["Reply", "Why"],
+          ["`this` works only as a reply to a post that names one token", "`this` was posted outside a reply"],
+          ["found N tokens in that post, use s b <token> <amount>", "The post names no token, or several"],
+          ["you don't hold that many tokens", "Selling more than you hold, or `all` / `%` of a token you don't hold"],
+          ["you have 20 waiting orders, cancel some first", "Waiting order limit reached"],
+          ["you have 5 DCA plans running, stop one first", "DCA plan limit reached"],
+          ["Didn't copy: reply copy to a bettr trade", "`copy` was posted outside a reply"],
+          ["Didn't copy: that post isn't an executed bettr trade", "Nothing ran from that post"],
+          ["Didn't copy: that post is itself a copy. Reply copy to the original trade.", "Copies can't be copied"],
+          ["Didn't copy: copy $ works on buys and opens only", "`copy $5` on a sell or close"],
+          ["Didn't copy: only spot and perp trades can be copied", "DCA, cancels and account replies can't be copied"],
+        ],
       },
     ],
   },

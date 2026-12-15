@@ -1,0 +1,23 @@
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* the name set beside the 26px mark, in the same face as the client app's wordmark weight */
+.word {
+  font-family: var(--font-wordmark), sans-serif;
+  color: #fff;
+  font-weight: 600;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  opacity: 0.95;
+}
+/* footer: the 48px mark, the name scaled by 48/26 */
+.large {
+  composes: brand;
+  gap: 12px;
+}
+.large .word {
+  font-size: 44px;
+}
