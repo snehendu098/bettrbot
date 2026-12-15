@@ -55,8 +55,8 @@ bettr closes that gap. The post *is* the order, and CoinGecko onchain data decid
 
 | | |
 |---|---|
-| [![A post tagging @bettrbot0 with "s b NVDA 0.02" and the bot's reply with the fill and the Solscan link](assets/x-trade.png)](https://x.com/brawlerarena/status/2132965354578288727) | [![A post tagging @bettrbot0 with "s b AAPL 0.05" and the bot's reply with the fill and the Solscan link](assets/x-trade-aapl.png)](https://x.com/brawlerarena/status/2132946673894920194) |
-| **Buy NVDA from a post.** `@bettrbot0 s b NVDA 0.02` and the bot's reply with the fill, the route and the Solscan link. [See the post](https://x.com/brawlerarena/status/2132965354578288727). | **Buy AAPL from a post.** `@bettrbot0 s b AAPL 0.05`, filled via Jupiter. [See the post](https://x.com/brawlerarena/status/2132946673894920194). |
+| [![A post tagging @bettrbot0 with "s b NVDA 0.02" and the bot's reply with the fill and the Solscan link](assets/x-trade.png)](https://x.com/brawlerarena/status/2132965354578288727) | [![A post tagging @bettrbot0 with "p l BTC $5 3x" and the bot's reply with the Phoenix fill, liquidation price and Solscan link](assets/x-perp.png)](https://x.com/brawlerarena/status/2132965254351224849) |
+| **Buy NVDA from a post.** `@bettrbot0 s b NVDA 0.02` and the bot's reply with the fill, the route and the Solscan link. [See the post](https://x.com/brawlerarena/status/2132965354578288727). | **Long BTC perps from a post.** `@bettrbot0 p l BTC $5 3x` opens a 3x long on Phoenix. The reply shows the entry, the liquidation price and BTC's typical daily move from CoinGecko. [See the post](https://x.com/brawlerarena/status/2132965254351224849). |
 
 ## How CoinGecko API is used
 
