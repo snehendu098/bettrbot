@@ -79,7 +79,7 @@
 .console {
   position: relative;
   z-index: 1;
-  width: min(80%, 1050px);
+  width: min(88%, 1320px);
   margin: 48px auto 0;
   padding: 6px;
   border-radius: 14px;

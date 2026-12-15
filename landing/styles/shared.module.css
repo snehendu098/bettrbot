@@ -9,7 +9,7 @@
   font-family: var(--font-inter), system-ui, sans-serif;
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
-  --w: min(100vw - 48px, 1320px);
+  --w: min(100vw - 48px, 1560px);
 }
 
 /* the framed column; nav and footer compose it so the vertical rails run through them */
