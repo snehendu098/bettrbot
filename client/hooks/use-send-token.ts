@@ -71,7 +71,7 @@ export function useSendToken() {
         (m) => appendTransactionMessageInstructions(instructions, m),
       );
       const transaction = new Uint8Array(getTransactionEncoder().encode(compileTransaction(message)));
-      const { signature } = await signAndSendTransaction({ transaction, wallet, chain: "solana:mainnet" });
+      const { signature } = await signAndSendTransaction({ transaction, wallet, chain: "solana:mainnet", options: { optimisticBroadcast: true } });
       return getBase58Decoder().decode(signature);
     },
     [wallets, signAndSendTransaction],

@@ -120,7 +120,7 @@ fn validate(input: &RulesInput) -> AppResult<()> {
     Ok(())
 }
 
-fn is_solana_address(value: &str) -> bool {
+pub fn is_solana_address(value: &str) -> bool {
     const BASE58: &str = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
     (32..=44).contains(&value.len()) && value.chars().all(|c| BASE58.contains(c))
 }

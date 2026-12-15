@@ -105,6 +105,68 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+        ["swap-quote", username, from, amount] => {
+            let state = connect(config).await?;
+            let user_id = users::find_id_by_x_username(&state.db, username.trim_start_matches('@'))
+                .await?
+                .context("no user with that X username has logged in")?;
+            let wallet = bettr::repo::wallets::find_by_user(&state.db, user_id).await?.context("no wallet")?;
+            let from = serde_json::from_value(serde_json::json!(from.to_uppercase()))?;
+            match bettr::services::swap::build(&state, &wallet.address, from, amount.parse()?).await {
+                Ok(q) => println!("{} {:?} -> {} {:?} (min {}), tx {} bytes, unsigned", q.in_amount, q.from, q.out_amount, q.to, q.min_out, q.transaction.len()),
+                Err(e) => println!("refused: {e}"),
+            }
+            Ok(())
+        }
+        ["token-details", mint] => {
+            let state = connect(config).await?;
+            let d = bettr::services::token_details::load(&state, mint, serde_json::from_value(serde_json::json!("1W"))?).await?;
+            let mut v = serde_json::to_value(&d)?;
+            let points = v["chart"].as_array().map_or(0, Vec::len);
+            v["chart"] = serde_json::json!(points);
+            v["description"] = serde_json::json!(d.description.as_deref().map(|t| t.chars().take(40).collect::<String>()));
+            println!("{v}");
+            Ok(())
+        }
+        ["perp-confirm", username, signature] => {
+            let state = connect(config).await?;
+            let name = username.trim_start_matches('@');
+            let user = users::all(&state.db).await?.into_iter().find(|u| u.x_username.eq_ignore_ascii_case(name)).context("no such user")?;
+            match bettr::services::perps::setup::confirm(&state, &user, signature).await {
+                Ok(_) => println!("phoenix active"),
+                Err(e) => println!("not confirmed: {e}"),
+            }
+            Ok(())
+        }
+        ["perp-setup-sim", username] => {
+            let state = connect(config).await?;
+            let name = username.trim_start_matches('@');
+            let user = users::all(&state.db).await?.into_iter().find(|u| u.x_username.eq_ignore_ascii_case(name)).context("no such user")?;
+            let step = bettr::services::perps::setup::next_step(&state, &user, bettr::services::intent::PerpVenue::Phoenix, Some("1".parse()?)).await?;
+            let (kind, tx) = match step {
+                bettr::services::perps::setup::SetupStep::Register { transaction } => ("register", transaction),
+                bettr::services::perps::setup::SetupStep::Delegate { transaction } => ("delegate", transaction),
+                bettr::services::perps::setup::SetupStep::Done => ("done", String::new()),
+            };
+            println!("next step: {kind}");
+            println!("TX {tx}");
+            if !tx.is_empty() {
+                match state.rpc.simulate_units(&tx).await {
+                    Ok(units) => println!("simulation ok: {units} units"),
+                    Err(e) => println!("{e:#}"),
+                }
+            }
+            Ok(())
+        }
+        ["chart", symbol, interval] => chart(&connect(config).await?, symbol, interval).await,
+        ["perp-accounts", username] => {
+            let state = connect(config).await?;
+            let name = username.trim_start_matches('@');
+            let user = users::all(&state.db).await?.into_iter().find(|u| u.x_username.eq_ignore_ascii_case(name)).context("no such user")?;
+            let accounts = bettr::services::perps::setup::accounts(&state, &user).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+            println!("{}", serde_json::to_string_pretty(&accounts)?);
+            Ok(())
+        }
         ["preview", username, command] => {
             let state = connect(config).await?;
             let user_id = users::find_id_by_x_username(&state.db, username.trim_start_matches('@'))
@@ -357,6 +419,26 @@ async fn register_webhook(db: &PgPool, x: &XClient, public_url: &str) -> Result<
             Ok(_) => println!("subscribed {event_type}"),
             Err(error) => eprintln!("subscribe {event_type} failed: {error:#}"),
         }
+    }
+    Ok(())
+}
+
+
+/// Cached Phoenix history for a chart, then its first live ticks from the shared feed.
+async fn chart(state: &AppState, symbol: &str, interval: &str) -> Result<()> {
+    use bettr::services::perps::{candles, feed::Key};
+    let now = chrono::Utc::now().timestamp() + 1;
+    let started = std::time::Instant::now();
+    let history = candles::history(state, PerpVenue::Phoenix, symbol, interval, now).await?;
+    let cold = started.elapsed();
+    let started = std::time::Instant::now();
+    candles::history(state, PerpVenue::Phoenix, symbol, interval, now).await?;
+    println!("{} bars, first {:?}, last {:?}", history.len(), history.first().map(|c| c.time), history.last());
+    println!("cold {cold:?}, cached {:?}", started.elapsed());
+    let (mut viewer, _) = state.feed.watch(Key { symbol: symbol.into(), interval: interval.into() });
+    for _ in 0..4 {
+        let tick = tokio::time::timeout(std::time::Duration::from_secs(20), viewer.ticks.recv()).await??;
+        println!("tick {}", serde_json::to_string(&*tick)?);
     }
     Ok(())
 }

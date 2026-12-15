@@ -1,6 +1,7 @@
 pub mod account;
 pub mod activity;
 pub mod bot;
+pub mod cache;
 pub mod fees;
 pub mod holdings;
 pub mod intent;
@@ -14,4 +15,6 @@ pub mod replies;
 pub mod rules;
 pub mod solana_tx;
 pub mod spot;
+pub mod swap;
+pub mod token_details;
 pub mod trading;

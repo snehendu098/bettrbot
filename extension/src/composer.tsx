@@ -8,6 +8,7 @@ import { type Context, isComplete, parseCommand, parseContext } from "./parse";
 import { type Estimate, estimateCommand, type Item, slotLabel, suggest } from "./suggest";
 import type { Preview } from "./types";
 import { cn } from "./ui/cn";
+import { CoinGeckoAttribution, SafetyCheck } from "./ui/coingecko";
 import { Button, Card, Command, CommandItem, CommandList, Skeleton } from "./ui/components";
 
 declare const __CLIENT_URL__: string;
@@ -30,6 +31,7 @@ export function Composer() {
   const [preview, setPreview] = useState<PreviewState | null>(null);
   // The preview stacks under the dropdown when both show (e.g. while typing the last amount).
   const dropRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
   const [drop, setDrop] = useState({ top: 0, bottom: 0 });
   useLayoutEffect(() => {
     const r = dropRef.current?.getBoundingClientRect();
@@ -163,8 +165,9 @@ export function Composer() {
     // A click anywhere but the compose box (our cards let clicks through) hides the preview.
     const onDown = (e: MouseEvent) => {
       const k = keys.current;
-      const inDropdown = !!dropRef.current && e.composedPath().includes(dropRef.current);
-      if (k.showPreview && !inDropdown && !editorOf(e.target as Node)) setPreviewHiddenFor(k.full);
+      const path = e.composedPath();
+      const inside = [dropRef.current, previewRef.current].some((el) => el && path.includes(el));
+      if (k.showPreview && !inside && !editorOf(e.target as Node)) setPreviewHiddenFor(k.full);
     };
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onDown, true);
@@ -238,7 +241,15 @@ export function Composer() {
                   </CommandItem>
                 ))}
               </CommandList>
-              {hasItems && <p className="border-t border-border px-4 py-2 text-[12px] text-muted-foreground">↑↓ to move · Enter to insert · Esc to close</p>}
+              {hasItems && (
+                <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2 text-[12px] text-muted-foreground">
+                  <span>↑↓ to move · Enter to insert · Esc to close</span>
+                  {/* Token rows and spot amounts are priced with CoinGecko data. */}
+                  {(ctx.kind === "token" || (ctx.kind === "amount" && (ctx.slot === "buy" || ctx.slot === "sell"))) && (
+                    <CoinGeckoAttribution variant="compact" label="Prices by" className="shrink-0" />
+                  )}
+                </div>
+              )}
             </Command>
           )}
         </Card>
@@ -246,8 +257,8 @@ export function Composer() {
 
       {showPreview && (
         // Clicks pass through (only its buttons take them), so it can never block X's own controls.
-        <Card className="pointer-events-none fixed z-[2147483646] p-4" style={{ ...previewStyle, left, width: a.width }} onMouseDown={(e) => e.preventDefault()}>
-          <PreviewBody state={preview!} />
+        <Card ref={previewRef} className="pointer-events-none fixed z-[2147483646] max-h-[70vh] overflow-y-auto p-4" style={{ ...previewStyle, left, width: a.width }} onMouseDown={(e) => e.preventDefault()}>
+          <PreviewBody state={preview!} full={full} />
         </Card>
       )}
     </>
@@ -261,7 +272,7 @@ const TONE: Record<Preview["status"], { dot: string; label: string }> = {
   not_set_up: { dot: "bg-muted-foreground", label: "Trading isn’t set up" },
 };
 
-function PreviewBody({ state }: { state: PreviewState }) {
+function PreviewBody({ state, full }: { state: PreviewState; full: string }) {
   const { loading, data, error, est } = state;
   const tone = data ? (TONE[data.status] ?? TONE.invalid) : null;
   return (
@@ -285,6 +296,11 @@ function PreviewBody({ state }: { state: PreviewState }) {
       ) : null}
       {est?.text && <p className={cn("leading-snug", loading ? "text-[15px] text-foreground" : "text-[13px] text-muted-foreground")}>{est.text}</p>}
       {est?.warn && <p className="text-[13px] font-semibold text-warning">{est.warn}</p>}
+      {!loading && data?.coingecko && (
+        <div className="mt-1.5">
+          <SafetyCheck key={full} check={data.coingecko} />
+        </div>
+      )}
       {data?.status === "not_set_up" && !loading && (
         <Button variant="link" className="pointer-events-auto h-auto self-start p-0 text-[13px]" onClick={() => send({ type: "open", url: __CLIENT_URL__ })}>
           Set up in bettr

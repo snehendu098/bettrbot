@@ -43,7 +43,7 @@ writeFileSync("dist/manifest.json", JSON.stringify(manifest, null, 2));
 const options = {
   entryPoints: ["src/background.ts", "src/content.tsx", "src/popup.tsx"],
   jsx: "automatic" as const,
-  loader: { ".png": "dataurl" as const }, // venue logos, inlined (no hotlinking)
+  loader: { ".png": "dataurl" as const, ".svg": "dataurl" as const }, // logos inlined, unmodified (no hotlinking)
   minify: !watch,
   outdir: "dist",
   bundle: true,

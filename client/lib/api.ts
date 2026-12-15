@@ -51,6 +51,7 @@ export type Post = {
 export type PublicConfig = { dry_run: boolean };
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
+export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 export type Holding = {
   mint: string;
@@ -137,6 +138,18 @@ export type PerpPosition = {
   liqPx?: number;
 };
 
+/** Resting order on a venue. TP/SL legs carry a trigger `orderType` (take_profit_*, stop_*). */
+export type OpenOrder = {
+  symbol: string;
+  side: "buy" | "sell";
+  price?: number;
+  size: number;
+  status: string;
+  orderType: string;
+  triggerPrice?: number;
+  venueOrderId: string;
+};
+
 export type PerpAccount = {
   venue: PerpVenue;
   status: "pending" | "active";
@@ -144,6 +157,75 @@ export type PerpAccount = {
   equity_usd: number | null;
   available_usd: number | null;
   positions: PerpPosition[];
+  open_orders?: OpenOrder[];
+  /** CoinGecko logo per base symbol, e.g. images.SOL. */
+  images?: Record<string, string>;
+};
+
+/** OHLCV bar; `time` is the bar's open, unix seconds. Oldest first. */
+export type Candle = { time: number; open: number; high: number; low: number; close: number; volume: number };
+export type CandleInterval = "1m" | "5m" | "1h" | "1d";
+
+/** CoinGecko/GeckoTerminal pre-trade screen for spot; numbers may be null. */
+export type CoinGeckoCheck = {
+  passed: boolean;
+  reasons: string[];
+  liquidity_usd: number | null;
+  pool_age_days: number | null;
+  top10_percent: number | null;
+  gt_score: number | null;
+  honeypot: boolean | null;
+  mint_authority: boolean | null;
+  freeze_authority: boolean | null;
+  coingecko_price_usd: number | null;
+  price_deviation_percent?: number | null;
+};
+/** What the bot would reply to a command (/preview), or did reply after trading (/trade). */
+export type TradePreview = {
+  status: "ok" | "blocked" | "invalid" | "not_set_up";
+  product: "spot" | "perp" | "prediction" | null;
+  reply: string;
+  coingecko?: CoinGeckoCheck | null;
+};
+
+export type TokenRange = "1D" | "1W" | "1M";
+/** Token page data (CoinGecko + GeckoTerminal); every number may be null. */
+export type TokenDetails = {
+  mint: string;
+  name: string | null;
+  symbol: string | null;
+  image: string | null;
+  description: string | null;
+  price_usd: number | null;
+  /** Percent, e.g. -3.8. */
+  change_24h: number | null;
+  market_cap_usd: number | null;
+  fdv_usd: number | null;
+  liquidity_usd: number | null;
+  volume_24h_usd: number | null;
+  holders: number | null;
+  top10_percent: number | null;
+  /** GeckoTerminal trust score, 0–100. */
+  gt_score: number | null;
+  links: { website: string | null; twitter: string | null; telegram: string | null; discord: string | null };
+  coingecko_url: string | null;
+  geckoterminal_url: string | null;
+  /** `t` is unix seconds. */
+  chart: { t: number; price: number }[];
+  /** Top pool address (GeckoTerminal) for candles; null when there is none. */
+  pool?: string | null;
+};
+
+export type SwapAsset = "SOL" | "USDC";
+/** Jupiter quote for a SOL ⇄ USDC swap, as an unsigned base64 v0 tx for the user's wallet. */
+export type SwapQuote = {
+  from: SwapAsset;
+  to: SwapAsset;
+  in_amount: number;
+  out_amount: number;
+  /** Least received after 0.5% slippage. */
+  min_out: number;
+  transaction: string;
 };
 
 export class ApiError extends Error {
@@ -215,6 +297,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ usdc }),
     }),
+  perpCandles: (t: GetToken, venue: PerpVenue, symbol: string, interval: CandleInterval, before?: number) =>
+    apiRequest<Candle[]>(
+      t,
+      `/perps/${venue}/candles?symbol=${encodeURIComponent(symbol)}&interval=${interval}${before ? `&before=${before}` : ""}`,
+    ),
+  poolCandles: (t: GetToken, pool: string, interval: CandleInterval) =>
+    apiRequest<Candle[]>(t, `/tokens/pools/${encodeURIComponent(pool)}/candles?interval=${interval}`),
+  /** What the bot would do with `text` (a command, as tweeted after the @mention). Never trades. */
+  preview: (t: GetToken, text: string) => apiRequest<TradePreview>(t, "/preview", { method: "POST", body: JSON.stringify({ text }) }),
+  /** Runs `text` through the bot pipeline for real. One key per confirm click (409 on reuse). */
+  trade: (t: GetToken, text: string, idempotencyKey: string) =>
+    apiRequest<TradePreview>(t, "/trade", { method: "POST", body: JSON.stringify({ text }), headers: { "Idempotency-Key": idempotencyKey } }),
+  tokenDetails: (t: GetToken, mint: string, range: TokenRange) =>
+    apiRequest<TokenDetails>(t, `/tokens/${encodeURIComponent(mint)}/details?range=${range}`),
+  /** Fresh quote + tx each call (the blockhash expires); 400s carry display-ready text. */
+  swap: (t: GetToken, from: SwapAsset, amount: string, signal?: AbortSignal) =>
+    apiRequest<SwapQuote>(t, "/swap", { method: "POST", body: JSON.stringify({ from, amount }), signal }),
   listPosts: (t: GetToken, params?: { limit?: number; before?: string }) => {
     const query = new URLSearchParams();
     if (params?.limit) query.set("limit", String(params.limit));

@@ -19,7 +19,8 @@ export function usd(n: number): string {
   if (n >= 10_000) return `$${compact.format(n)}`;
   if (n >= 100) return `$${Math.round(n).toLocaleString("en")}`;
   if (n >= 1) return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`;
-  return `$${n.toPrecision(3)}`;
+  if (n >= 0.01) return `$${n.toPrecision(3)}`;
+  return `$${n.toPrecision(3).replace(/(\.\d*?)0+$/, "$1")}`; // tiny prices: $0.0000018, not $0.00000180
 }
 
 export const cents = (p: number) => `${Math.round(p * 100)}¢`;

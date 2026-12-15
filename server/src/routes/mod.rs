@@ -3,13 +3,15 @@ mod auth;
 mod extension;
 mod health;
 mod live;
+mod market;
+mod rpc;
+mod trade;
 mod perps;
 mod posts;
 mod predict;
 mod webhook;
 
 use axum::Router;
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{HeaderValue, Method};
 use axum::routing::{get, post};
 use tower_http::cors::CorsLayer;
@@ -33,7 +35,8 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
     let cors = CorsLayer::new()
         .allow_origin(allowed_origins(&state.config)?)
         .allow_methods([Method::GET, Method::POST, Method::PUT])
-        .allow_headers([AUTHORIZATION, CONTENT_TYPE]);
+        // Origins stay locked down; any request header is fine (Solana RPC clients add their own).
+        .allow_headers(tower_http::cors::AllowHeaders::mirror_request());
 
     Ok(Router::new()
         .route("/health", get(health::live))
@@ -48,13 +51,20 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/perps/accounts", get(perps::accounts))
         .route("/perps/phoenix/register", post(perps::register))
         .route("/perps/phoenix/confirm", post(perps::confirm))
+        .route("/perps/{venue}/candles", get(market::candles))
+        .route("/perps/{venue}/stream", get(market::stream))
         .route("/perps/{venue}/setup", post(perps::setup))
         .route("/perps/{venue}/{direction}", post(perps::move_funds))
         .route("/predict/search", get(predict::search))
         .route("/predict/positions", get(predict::positions))
         .route("/posts", get(posts::list))
         .route("/events", get(live::events))
+        .route("/swap", post(live::swap))
+        .route("/tokens/{mint}/details", get(live::token_details))
+        .route("/tokens/pools/{pool}/candles", get(live::pool_candles))
+        .route("/rpc", post(rpc::proxy))
         .route("/preview", post(extension::preview))
+        .route("/trade", post(trade::trade))
         .route("/tokens/search", get(extension::search_tokens))
         .route("/perps/markets", get(extension::perp_markets))
         .route("/copy", get(extension::copyable))

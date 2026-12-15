@@ -65,7 +65,9 @@ fn assemble(
     for instruction in jupiter {
         instructions.push(to_instruction(instruction)?);
     }
-    instructions.push(solana_tx::system_transfer(taker, &fee.treasury, fee.lamports));
+    if fee.lamports > 0 {
+        instructions.push(solana_tx::system_transfer(taker, &fee.treasury, fee.lamports));
+    }
     Ok(instructions)
 }
 

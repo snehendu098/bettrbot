@@ -10,7 +10,7 @@ use serde::Serialize;
 use sqlx::FromRow;
 use uuid::Uuid;
 
-use crate::clients::helius::{self, Direction, Transfer};
+use crate::clients::helius::{self, Context, Direction, Transfer};
 use crate::repo::wallets::Wallet;
 use crate::state::AppState;
 
@@ -54,7 +54,16 @@ pub async fn list(state: &AppState, wallet: &Wallet, before: DateTime<Utc>, limi
         .into_iter()
         .filter(|t| t.at < before.timestamp())
         .collect();
-    let mints: Vec<String> = transfers.iter().filter_map(|t| t.mint.clone()).collect();
+    let mints: Vec<String> = transfers
+        .iter()
+        .flat_map(|t| {
+            let received = match &t.context {
+                Context::Swap { received_mint, .. } => received_mint.clone(),
+                _ => None,
+            };
+            t.mint.clone().into_iter().chain(received)
+        })
+        .collect();
     let symbols = state
         .coingecko
         .token_meta(&mints)
@@ -122,21 +131,41 @@ fn transfer_item(transfer: &Transfer, symbols: &HashMap<String, String>) -> Opti
         None => Some("SOL"),
         Some(mint) => symbols.get(mint).map(String::as_str),
     };
-    let (kind, verb) = match transfer.direction {
-        Direction::Send => (Kind::Send, "Sent"),
-        Direction::Receive => (Kind::Receive, "Received"),
+    let symbol_of = |mint: &Option<String>| match mint {
+        None => "SOL",
+        Some(mint) => symbols.get(mint).map_or("token", String::as_str),
     };
     let amount = Decimal::from_f64_retain(transfer.amount)?.round_dp(6).normalize();
+    let shown = symbol.unwrap_or("token");
+    let (kind, summary, venue) = match (&transfer.context, transfer.direction) {
+        (Context::Plain, Direction::Send) => (Kind::Send, format!("Sent {amount} {shown}"), None),
+        (Context::Plain, Direction::Receive) => (Kind::Receive, format!("Received {amount} {shown}"), None),
+        (Context::Phoenix, _) if transfer.mint.is_none() => {
+            (Kind::Perp, format!("Set up Phoenix account ({amount} SOL rent)"), Some("phoenix"))
+        }
+        (Context::Phoenix, Direction::Send) => (Kind::Perp, format!("Deposited {amount} {shown} to Phoenix"), Some("phoenix")),
+        (Context::Phoenix, Direction::Receive) => {
+            (Kind::Perp, format!("Withdrew {amount} {shown} from Phoenix"), Some("phoenix"))
+        }
+        (Context::Swap { received_mint, received }, _) => {
+            let received_amount = Decimal::from_f64_retain(*received)?.round_dp(6).normalize();
+            let summary = format!("Swapped {amount} {shown} for {received_amount} {}", symbol_of(received_mint));
+            (Kind::Swap, summary, None)
+        }
+    };
     Some(ActivityItem {
         id: transfer.signature.clone(),
         kind,
-        summary: format!("{verb} {amount} {}", symbol.unwrap_or("token")),
+        summary,
         status: None,
         date: DateTime::from_timestamp(transfer.at, 0)?,
         signature: Some(transfer.signature.clone()),
         tweet_id: None,
-        venue: None,
-        tokens: symbol.map(|s| vec![s.to_owned()]).unwrap_or_default(),
+        venue: venue.map(str::to_owned),
+        tokens: match &transfer.context {
+            Context::Swap { received_mint, .. } => vec![shown.to_owned(), symbol_of(received_mint).to_owned()],
+            _ => symbol.map(|s| vec![s.to_owned()]).unwrap_or_default(),
+        },
         value_usd: None,
     })
 }
@@ -326,9 +355,9 @@ mod tests {
     #[test]
     fn transfers_summarised_and_merge_skips_bot_signatures() {
         let transfers = vec![
-            Transfer { signature: "sig".into(), at: 50, direction: Direction::Send, mint: None, amount: 0.01 },
-            Transfer { signature: "t2".into(), at: 40, direction: Direction::Receive, mint: Some("MintU".into()), amount: 12.5 },
-            Transfer { signature: "t3".into(), at: 30, direction: Direction::Send, mint: Some("Unknown".into()), amount: 1.0 },
+            Transfer { signature: "sig".into(), at: 50, direction: Direction::Send, mint: None, amount: 0.01, context: Context::Plain },
+            Transfer { signature: "t2".into(), at: 40, direction: Direction::Receive, mint: Some("MintU".into()), amount: 12.5, context: Context::Plain },
+            Transfer { signature: "t3".into(), at: 30, direction: Direction::Send, mint: Some("Unknown".into()), amount: 1.0, context: Context::Plain },
         ];
         let symbols = HashMap::from([("MintU".to_string(), "USDC".to_string())]);
         let feed = merge(vec![ActivityItem::from(swap("buy"))], &transfers, &symbols, 10);
@@ -337,5 +366,22 @@ mod tests {
         assert_eq!(summaries, ["Received 12.5 USDC", "Sent 1 token", "Bought $BONK for 0.01 SOL"]);
         assert_eq!(feed[0].kind, Kind::Receive);
         assert_eq!(merge(vec![ActivityItem::from(swap("buy"))], &transfers, &symbols, 1).len(), 1);
+    }
+
+    #[test]
+    fn phoenix_and_swap_txs_read_as_what_they_did() {
+        let symbols = HashMap::from([("MintU".to_string(), "USDC".to_string())]);
+        let t = |direction, mint: Option<&str>, amount, context| Transfer {
+            signature: "x".into(), at: 1, direction, mint: mint.map(Into::into), amount, context,
+        };
+        let summary = |t: Transfer| transfer_item(&t, &symbols).unwrap().summary;
+        assert_eq!(summary(t(Direction::Send, Some("MintU"), 12.0, Context::Phoenix)), "Deposited 12 USDC to Phoenix");
+        assert_eq!(summary(t(Direction::Receive, Some("MintU"), 4.5, Context::Phoenix)), "Withdrew 4.5 USDC from Phoenix");
+        assert_eq!(summary(t(Direction::Send, None, 0.014132, Context::Phoenix)), "Set up Phoenix account (0.014132 SOL rent)");
+        let swap = Context::Swap { received_mint: Some("MintU".into()), received: 0.55 };
+        assert_eq!(summary(t(Direction::Send, None, 0.01, swap.clone())), "Swapped 0.01 SOL for 0.55 USDC");
+        assert_eq!(transfer_item(&t(Direction::Send, None, 0.01, swap), &symbols).unwrap().tokens, ["SOL", "USDC"]);
+        let item = transfer_item(&t(Direction::Send, Some("MintU"), 12.0, Context::Phoenix), &symbols).unwrap();
+        assert_eq!((item.kind, item.venue.as_deref()), (Kind::Perp, Some("phoenix")));
     }
 }

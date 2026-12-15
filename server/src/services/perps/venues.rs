@@ -1,8 +1,8 @@
 //! The perp venues the bot trades on, behind one small surface.
 
 use anyhow::{Context, Result};
-use desk_model::{Decimal, OrderRequest, OrderResult, Position, Pubkey, Venue, VenueAccount};
-use desk_phoenix::Phoenix;
+use desk_model::{Decimal, Position, Pubkey, Venue, VenueAccount};
+use desk_phoenix::{Delegated, Phoenix};
 use rust_decimal::prelude::FromPrimitive;
 
 use crate::config::Config;
@@ -83,21 +83,12 @@ impl Venues {
         Ok(account.positions.into_iter().find(|p| p.symbol == symbol && p.size > 0.0))
     }
 
-    /// Market order on `owner`'s account, signed by the user's trade-only delegate.
-    pub async fn place(
-        &self,
-        venue: PerpVenue,
-        request: &OrderRequest,
-        owner: &Pubkey,
-        delegate: &KeySigner,
-    ) -> Result<OrderResult, VenueError> {
-        let phoenix = self.live(venue)?;
-        Ok(phoenix
-            .place_market_delegated(request, owner, delegate, &self.relayer)
-            .await?)
+    /// Who sends for `owner`: its trade-only delegate signs, the relayer pays fees and rent.
+    pub fn delegation<'a>(&'a self, owner: Pubkey, delegate: &'a KeySigner) -> Delegated<'a> {
+        Delegated { owner, delegate, payer: &self.relayer }
     }
 
-    fn live(&self, venue: PerpVenue) -> Result<&Phoenix, VenueError> {
+    pub fn live(&self, venue: PerpVenue) -> Result<&Phoenix, VenueError> {
         match venue {
             PerpVenue::Phoenix => Ok(&self.phoenix),
             // Beta-gated: needs an access code before its agent key can be bound.

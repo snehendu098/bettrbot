@@ -1,9 +1,12 @@
 "use client";
 
-import { ArrowUpRight, Check, Copy, TriangleAlert } from "lucide-react";
+import { usePrivy } from "@privy-io/react-auth";
+import { useSignAndSendTransaction, useWallets } from "@privy-io/react-auth/solana";
+import { getBase58Decoder, getBase64Encoder } from "@solana/kit";
+import { ArrowUpDown, ArrowUpRight, Check, Copy, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { QRCodeSVG } from "qrcode.react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { TokenLogo } from "@/components/asset-avatar";
 import { Button } from "@/components/ui/button";
@@ -12,16 +15,18 @@ import { Segmented } from "@/components/ui/segmented";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useHoldings, usePerpAccounts, usePublicConfig } from "@/hooks/use-data";
 import { usePerpsSetup } from "@/hooks/use-perps-setup";
+import { refreshLive } from "@/hooks/use-live";
 import { useSendToken } from "@/hooks/use-send-token";
-import type { Holding } from "@/lib/api";
+import { api, type Holding, SOL_MINT, type SwapAsset, type SwapQuote, USDC_MINT } from "@/lib/api";
 import { txUrl } from "@/lib/config";
 import { usd } from "@/lib/format";
 import { VENUES } from "@/lib/venues";
 
-type Target = "wallet" | "phoenix";
+export type Target = "wallet" | "phoenix";
 type DialogProps = { open: boolean; onOpenChange: (open: boolean) => void; wallet?: string };
+/** User-signed txs get no SSE event: refetch every live view now and again once the tx lands. */
+export const refreshSoon = () => [0, 3_000, 10_000].forEach((ms) => setTimeout(() => refreshLive(), ms));
 
-const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const BASE58_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const primary = "h-11 w-full rounded-xl text-sm";
 
@@ -220,8 +225,8 @@ function usePhoenix() {
 
 // ---------- Deposit ----------
 
-export function DepositDialog({ open, onOpenChange, wallet }: DialogProps) {
-  const [target, setTarget] = useState<Target>("wallet");
+export function DepositDialog({ open, onOpenChange, wallet, initialTarget = "wallet" }: DialogProps & { initialTarget?: Target }) {
+  const [target, setTarget] = useState<Target>(initialTarget);
   const [amount, setAmount] = useState("");
   const tx = useTx();
   const { dryRun } = usePublicConfig();
@@ -242,9 +247,12 @@ export function DepositDialog({ open, onOpenChange, wallet }: DialogProps) {
       // First deposit also registers the Phoenix account; setup is resumable if a step fails.
       if (!phoenix.active) {
         await setup(wallet, "phoenix", amount);
+        refreshSoon();
         return { message: `Phoenix account ready, ${amount} USDC deposited` };
       }
-      return { signature: await deposit(wallet, "phoenix", amount), message: `Deposited ${amount} USDC to Phoenix` };
+      const signature = await deposit(wallet, "phoenix", amount);
+      refreshSoon();
+      return { signature, message: `Deposited ${amount} USDC to Phoenix` };
     });
 
   return (
@@ -333,9 +341,12 @@ export function WithdrawDialog({ open, onOpenChange, wallet }: DialogProps) {
     tx.run(async () => {
       if (!wallet) throw new Error("Wallet not ready");
       if (target === "phoenix") {
-        return { signature: await withdraw(wallet, "phoenix", amount), message: `Withdrew ${amount} USDC from Phoenix` };
+        const signature = await withdraw(wallet, "phoenix", amount);
+        refreshSoon();
+        return { signature, message: `Withdrew ${amount} USDC from Phoenix` };
       }
       const signature = await sendToken({ from: wallet, to: to.trim(), token: token!, amount });
+      refreshSoon();
       return { signature, message: `Sent ${amount} ${token!.symbol}` };
     });
 
@@ -426,6 +437,183 @@ export function WithdrawDialog({ open, onOpenChange, wallet }: DialogProps) {
             </div>
           </Panel>
         </>
+      )}
+    </Modal>
+  );
+}
+
+// ---------- Swap (SOL ⇄ USDC) ----------
+
+const SWAP_DECIMALS: Record<SwapAsset, number> = { SOL: 9, USDC: 6 };
+const SOL_FEE_RESERVE = 0.005; // the server keeps this much SOL for fees
+const QUOTE_DEBOUNCE_MS = 500;
+const QUOTE_MAX_AGE_MS = 20_000; // the tx's blockhash expires; re-quote before signing
+const base64ToBytes = (b64: string) => new Uint8Array(getBase64Encoder().encode(b64));
+/** Floor to the asset's decimals, plain notation, no trailing zeros. */
+const floorTo = (n: number, d: number) => (Math.floor(Math.max(0, n) * 10 ** d) / 10 ** d).toFixed(d).replace(/\.?0+$/, "");
+const amountText = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 6 });
+
+/** Debounced live quote; a newer amount cancels the request in flight. */
+function useSwapQuote(from: SwapAsset, amount: string, enabled: boolean) {
+  const { getAccessToken } = usePrivy();
+  const [state, setState] = useState<{ key: string; quote?: SwapQuote; at?: number; error?: string }>({ key: "" });
+  const key = `${from}:${amount}`;
+  const valid = enabled && Number(amount) > 0;
+  useEffect(() => {
+    if (!valid) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      api.swap(getAccessToken, from, amount, controller.signal).then(
+        (quote) => setState({ key, quote, at: Date.now() }),
+        (e) => controller.signal.aborted || setState({ key, error: e instanceof Error ? e.message : "Couldn’t get a quote" }),
+      );
+    }, QUOTE_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [key, from, amount, valid, getAccessToken]);
+  const current = valid && state.key === key ? state : { key };
+  return { ...current, loading: valid && state.key !== key };
+}
+
+const Skeleton = ({ className = "" }: { className?: string }) => <span aria-hidden className={`block animate-pulse rounded-md bg-foreground/10 ${className}`} />;
+
+function AssetChip({ token, symbol }: { token?: Holding; symbol: SwapAsset }) {
+  return (
+    <span className="flex shrink-0 items-center gap-2 rounded-full bg-background py-1 pl-1 pr-3 text-sm font-medium shadow-xs">
+      <TokenLogo symbol={symbol} image={token?.image} className="size-6" />
+      {symbol}
+    </span>
+  );
+}
+
+export function SwapDialog({ open, onOpenChange, wallet, initialFrom = "SOL" }: DialogProps & { initialFrom?: SwapAsset }) {
+  const [from, setFrom] = useState<SwapAsset>(initialFrom);
+  const [amount, setAmount] = useState("");
+  const to: SwapAsset = from === "SOL" ? "USDC" : "SOL";
+  const quote = useSwapQuote(from, amount, open);
+  const tx = useTx();
+  const holdings = useHoldings();
+  const { getAccessToken } = usePrivy();
+  const { wallets } = useWallets();
+  const { signAndSendTransaction } = useSignAndSendTransaction();
+
+  const tokenOf = (a: SwapAsset) => holdings.data?.tokens.find((t) => t.mint === (a === "SOL" ? SOL_MINT : USDC_MINT));
+  const balanceOf = (a: SwapAsset) => tokenOf(a)?.balance ?? 0;
+  const max = from === "SOL" ? balanceOf("SOL") - SOL_FEE_RESERVE : balanceOf("USDC");
+  const ready = !!wallet && !!quote.quote && !quote.loading && tx.status !== "pending";
+
+  const close = () => {
+    onOpenChange(false);
+    tx.reset();
+    setAmount("");
+  };
+
+  const submit = () =>
+    tx.run(async () => {
+      const signer = wallets.find((w) => w.address === wallet);
+      if (!signer) throw new Error("Wallet not connected");
+      const fresh = Date.now() - (quote.at ?? 0) < QUOTE_MAX_AGE_MS;
+      const q = fresh && quote.quote ? quote.quote : await api.swap(getAccessToken, from, amount);
+      const { signature } = await signAndSendTransaction({ transaction: base64ToBytes(q.transaction), wallet: signer, chain: "solana:mainnet", options: { optimisticBroadcast: true } });
+      refreshSoon();
+      return {
+        signature: getBase58Decoder().decode(signature),
+        message: `Swapped ${amountText(q.in_amount)} ${q.from} for ${amountText(q.out_amount)} ${q.to}`,
+      };
+    });
+
+  const row = (label: string, asset: SwapAsset, body: React.ReactNode, action?: React.ReactNode) => (
+    <div className="rounded-2xl bg-muted p-3">
+      <div className="flex items-center justify-between text-xs text-muted-foreground">
+        {label}
+        <span className="flex items-center gap-2 tabular-nums">
+          Balance {holdings.loading ? "…" : `${amountText(balanceOf(asset))} ${asset}`}
+          {action}
+        </span>
+      </div>
+      <div className="mt-2 flex items-center gap-3">
+        <AssetChip token={tokenOf(asset)} symbol={asset} />
+        {body}
+      </div>
+    </div>
+  );
+
+  return (
+    <Modal open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())} title="Swap" description="Trade between SOL and USDC in your wallet.">
+      {tx.status === "done" ? (
+        <Done message={tx.message!} signature={tx.signature} onClose={close} />
+      ) : (
+        <div className="flex flex-col gap-4">
+          <div className="relative flex flex-col gap-1.5">
+            {row(
+              "From",
+              from,
+              <input
+                inputMode="decimal"
+                placeholder="0.00"
+                aria-label={`Amount of ${from}`}
+                value={amount}
+                onChange={(e) => new RegExp(`^\\d*\\.?\\d{0,${SWAP_DECIMALS[from]}}$`).test(e.target.value) && setAmount(e.target.value)}
+                className="h-10 min-w-0 flex-1 bg-transparent text-right text-2xl font-medium tabular-nums outline-none"
+              />,
+              <button
+                type="button"
+                disabled={max <= 0}
+                onClick={() => setAmount(floorTo(max, SWAP_DECIMALS[from]))}
+                className="cursor-pointer rounded-md bg-background px-2 py-0.5 font-medium text-foreground hover:bg-foreground/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Max
+              </button>,
+            )}
+            <button
+              type="button"
+              aria-label={`Swap direction: ${to} to ${from}`}
+              onClick={() => {
+                setFrom(to);
+                setAmount("");
+              }}
+              className="absolute left-1/2 top-1/2 z-10 grid size-9 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-full border-4 border-background bg-muted text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+            >
+              <ArrowUpDown className="size-4" />
+            </button>
+            {row(
+              "To",
+              to,
+              <span className="flex h-10 min-w-0 flex-1 items-center justify-end text-2xl font-medium tabular-nums">
+                {quote.loading ? (
+                  <Skeleton className="h-7 w-28" />
+                ) : quote.quote ? (
+                  <span className="truncate">≈ {amountText(quote.quote.out_amount)}</span>
+                ) : (
+                  <span className="text-muted-foreground/60">0.00</span>
+                )}
+              </span>,
+            )}
+          </div>
+
+          {quote.error ? (
+            <p role="alert" className="text-xs text-destructive">
+              {quote.error}
+            </p>
+          ) : (
+            <p className="min-h-4 text-xs text-muted-foreground" aria-live="polite">
+              {quote.loading ? (
+                <Skeleton className="h-4 w-3/4" />
+              ) : quote.quote ? (
+                <>
+                  Minimum received {amountText(quote.quote.min_out)} {to} · 0.5% slippage · Route: Jupiter
+                </>
+              ) : null}
+            </p>
+          )}
+
+          <TxError error={tx.error} />
+          <Button className={primary} disabled={!ready} onClick={submit}>
+            {tx.status === "pending" ? "Swapping…" : Number(amount) > 0 ? `Swap ${from} to ${to}` : "Enter an amount"}
+          </Button>
+        </div>
       )}
     </Modal>
   );

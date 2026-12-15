@@ -1,11 +1,17 @@
-//! Perps from a post: Coingecko-gated risk checks, then a market order through the user's
-//! trade-only venue delegate. The $0.05 fee is charged in SOL only after a fill.
+//! Perps from a post or the app: Coingecko-gated risk checks, then an order through the user's
+//! trade-only venue delegate. Opens and closes cost the $0.05 SOL fee once the order is placed
+//! (filled, or resting for a limit); cancels and TP/SL changes are free.
 
+pub mod candles;
+pub mod feed;
 pub mod risk;
 pub mod setup;
 pub mod venues;
 
-use desk_model::{OrderKind, OrderRequest, OrderSide, OrderStatus, Pubkey, Size};
+use desk_model::{
+    OrderKind, OrderRequest, OrderResult, OrderSide, OrderStatus, Position, Pubkey, Signer, Size, TimeInForce, TpSl,
+};
+use crate::services::keys::KeySigner;
 use rust_decimal::Decimal;
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
 use uuid::Uuid;
@@ -15,7 +21,7 @@ use crate::repo::perps::{self as repo, NewPerpOrder, OrderOutcome, PerpOrderActi
 use crate::repo::trades::{self, TradeStatus};
 use crate::repo::wallets::Wallet;
 use crate::services::fees;
-use crate::services::intent::{PerpAction, PerpIntent, PerpSide, PerpVenue};
+use crate::services::intent::{Exits, PerpAction, PerpIntent, PerpSide, PerpVenue};
 use crate::services::rules::sol_to_lamports;
 use crate::services::spot::safety::{Preset, Verdict};
 use crate::services::spot::{self, SpotError};
@@ -41,6 +47,8 @@ pub enum PerpError {
     NoMargin(Decimal, &'static str),
     #[error("no open {0} position")]
     NoPosition(String),
+    #[error("no open {0} orders")]
+    NoOrders(String),
     #[error("the order didn't fill")]
     NotFilled(String),
     #[error(transparent)]
@@ -77,6 +85,8 @@ pub struct Receipt {
     pub side: PerpSide,
     pub size: Decimal,
     pub fill_price: Option<Decimal>,
+    /// A limit order that rests on the book instead of filling.
+    pub resting: bool,
     pub quote: Option<Quote>,
     pub signature: Option<String>,
 }
@@ -103,7 +113,7 @@ pub async fn quote(
     candidates: &[PerpVenue],
     preset: Preset,
 ) -> Result<Quote, PerpError> {
-    let PerpAction::Open { side, margin_usd, leverage } = intent.action else {
+    let PerpAction::Open { side, margin_usd, leverage, limit, .. } = intent.action else {
         return Err(PerpError::Internal(anyhow::anyhow!("quote is for opens")));
     };
     let coin = load_coin(state, &intent.symbol).await?;
@@ -128,7 +138,8 @@ pub async fn quote(
         venue_price: market.price,
         coingecko_price: coin.price,
     };
-    let size = (margin_usd * Decimal::from(leverage) / market.price).round_dp(8);
+    let entry_price = limit.unwrap_or(market.price);
+    let size = (margin_usd * Decimal::from(leverage) / entry_price).round_dp(8);
     if market.min_size.is_some_and(|min| size < min) {
         return Err(PerpError::TooSmall);
     }
@@ -160,18 +171,8 @@ fn is_better(side: PerpSide, market: &VenueMarket, best: Option<&(PerpVenue, Ven
 }
 
 async fn load_coin(state: &AppState, symbol: &str) -> Result<CoinMarket, PerpError> {
-    let exchanges = PerpVenue::ALL.map(PerpVenue::coingecko_id);
-    let tickers: Vec<PerpTicker> = state
-        .coingecko
-        .perp_tickers(&exchanges)
-        .await?
-        .into_iter()
-        .filter(|t| t.index_id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(symbol)))
-        .collect();
-    let coin_id = tickers
-        .iter()
-        .find_map(|t| t.coin_id.clone())
-        .ok_or_else(|| PerpError::UnknownSymbol(symbol.to_owned()))?;
+    let tickers = coin_tickers(state, symbol).await?;
+    let coin_id = coin_id(&tickers).ok_or_else(|| PerpError::UnknownSymbol(symbol.to_owned()))?;
     let (price, closes) = tokio::try_join!(
         state.coingecko.coin_price_usd(&coin_id),
         state.coingecko.daily_closes(&coin_id, VOLATILITY_DAYS),
@@ -189,22 +190,114 @@ pub async fn execute(state: &AppState, request: &PerpRequest) -> Result<Receipt,
     }
     let venues = active_venues(state, request).await?;
     let owner = Pubkey::from_base58(&wallet.address).map_err(VenueError::from)?;
-    let sol_usd = state.coingecko.sol_price_usd().await?;
+    let symbol = &request.intent.symbol;
 
     let (order, quote) = match request.intent.action {
-        PerpAction::Open { margin_usd, .. } => {
+        PerpAction::Open { margin_usd, limit, exits, .. } => {
             let quote = quote(state, &request.intent, &venues, rules.preset).await?;
             if !quote.verdict.is_allowed {
                 return Err(PerpError::Blocked { symbol: quote.symbol, reasons: quote.verdict.reasons });
             }
+            let sol_usd = state.coingecko.sol_price_usd().await?;
             let sol_lamports = sol_to_lamports(margin_usd / sol_usd).ok_or(SpotError::BadAmount)?;
             spot::check_limits(state, request.user_id, &rules, sol_lamports).await?;
             ensure_margin(state, quote.venue, &owner, margin_usd).await?;
-            (planned_open(&quote, sol_lamports), Some(quote))
+            (planned_open(&quote, sol_lamports, limit, exits), Some(quote))
         }
-        PerpAction::Close => (planned_close(state, &request.intent.symbol, &venues, &owner).await?, None),
+        PerpAction::Close { percent } => (planned_close(state, symbol, &venues, &owner, percent).await?, None),
+        PerpAction::Cancel => return cancel(state, request, &venues, owner).await,
+        PerpAction::SetExits(exits) => return set_exits(state, request, &venues, owner, exits).await,
     };
-    send(state, request, &wallet, &owner, order, quote, sol_usd).await
+    send(state, request, &wallet, &owner, order, quote).await
+}
+
+/// Cancels the resting orders on the first venue that has any. Free.
+async fn cancel(
+    state: &AppState,
+    request: &PerpRequest,
+    venues: &[PerpVenue],
+    owner: Pubkey,
+) -> Result<Receipt, PerpError> {
+    let symbol = &request.intent.symbol;
+    for venue in venues {
+        let account = state.venues.account(*venue, &owner).await?;
+        let resting: Vec<_> = account
+            .open_orders
+            .iter()
+            .filter(|o| o.symbol == *symbol && !o.order_type.is_trigger())
+            .collect();
+        let Some(first) = resting.first() else { continue };
+        let side = if first.side == OrderSide::Buy { PerpSide::Long } else { PerpSide::Short };
+        let size: f64 = resting.iter().map(|o| o.size).sum();
+        if request.dry_run || state.config.dry_run {
+            let preview = format!("would cancel {} ${symbol} order(s) on {}", resting.len(), venue.name());
+            return Err(SpotError::DryRun(preview).into());
+        }
+        let delegate = open_delegate(state, request.user_id, *venue).await?;
+        let phoenix = state.venues.live(*venue)?;
+        phoenix
+            .cancel_all_delegated(Some(symbol), &state.venues.delegation(owner, &delegate))
+            .await
+            .map_err(VenueError::from)?;
+        return Ok(management_receipt(*venue, request, side, Decimal::from_f64(size).unwrap_or_default()));
+    }
+    Err(PerpError::NoOrders(symbol.clone()))
+}
+
+/// Sets TP/SL on the open position. Free.
+async fn set_exits(
+    state: &AppState,
+    request: &PerpRequest,
+    venues: &[PerpVenue],
+    owner: Pubkey,
+    exits: Exits,
+) -> Result<Receipt, PerpError> {
+    let symbol = &request.intent.symbol;
+    let (venue, position) = open_position(state, symbol, venues, &owner).await?;
+    let side = perp_side(position.side);
+    if request.dry_run || state.config.dry_run {
+        let preview = format!("would set{} on the ${symbol} position on {}", exits_text(exits), venue.name());
+        return Err(SpotError::DryRun(preview).into());
+    }
+    let delegate = open_delegate(state, request.user_id, venue).await?;
+    let (tp, sl) = (trigger(exits.take_profit), trigger(exits.stop_loss));
+    state
+        .venues
+        .live(venue)?
+        .set_tpsl_delegated(symbol, position.side, tp.as_ref(), sl.as_ref(), &state.venues.delegation(owner, &delegate))
+        .await
+        .map_err(VenueError::from)?;
+    Ok(management_receipt(venue, request, side, Decimal::from_f64(position.size).unwrap_or_default()))
+}
+
+fn management_receipt(venue: PerpVenue, request: &PerpRequest, side: PerpSide, size: Decimal) -> Receipt {
+    Receipt {
+        venue,
+        symbol: request.intent.symbol.clone(),
+        action: request.intent.action,
+        side,
+        size,
+        fill_price: None,
+        resting: false,
+        quote: None,
+        signature: None,
+    }
+}
+
+/// " TP $60, SL $52" for the reply.
+pub fn exits_text(exits: Exits) -> String {
+    let tp = exits.take_profit.map(|p| format!(" TP ${}", p.normalize()));
+    let sl = exits.stop_loss.map(|p| format!(" SL ${}", p.normalize()));
+    [tp, sl].into_iter().flatten().collect::<Vec<_>>().join(",")
+}
+
+fn trigger(price: Option<Decimal>) -> Option<TpSl> {
+    price.map(|trigger_price| TpSl { trigger_price, limit_price: None })
+}
+
+async fn open_delegate(state: &AppState, user_id: Uuid, venue: PerpVenue) -> Result<KeySigner, PerpError> {
+    let account = repo::account(&state.db, user_id, venue).await?.ok_or(PerpError::NoVenue)?;
+    Ok(state.venues.vault.open(&account.delegate_secret)?)
 }
 
 async fn active_venues(state: &AppState, request: &PerpRequest) -> Result<Vec<PerpVenue>, PerpError> {
@@ -246,28 +339,70 @@ struct PlannedOrder {
     margin_usd: Decimal,
     mark_price: Decimal,
     sol_lamports: u64,
+    /// Resting limit price; `None` is a market order.
+    limit: Option<Decimal>,
+    exits: Exits,
 }
 
 impl PlannedOrder {
     fn preview(&self) -> String {
-        let side = match self.side {
-            PerpSide::Long => "long",
-            PerpSide::Short => "short",
-        };
-        let (size, venue) = (self.size.round_dp(4).normalize(), self.venue.name());
-        match self.action {
-            PerpOrderAction::Open => format!(
-                "would open {size} ${} {side} on {venue}, {}x on ${} margin",
-                self.symbol,
+        let side = side_name(self.side);
+        let (size, venue, symbol) = (self.size.round_dp(4).normalize(), self.venue.name(), &self.symbol);
+        let exits = exits_text(self.exits);
+        let exits = if exits.is_empty() { exits } else { format!(" with{exits}") };
+        match (self.action, self.limit) {
+            (PerpOrderAction::Open, Some(price)) => format!(
+                "would place a limit {side} for {size} ${symbol} at ${} on {venue}, {}x on ${} margin{exits}",
+                price.normalize(),
                 self.leverage,
                 self.margin_usd.normalize()
             ),
-            PerpOrderAction::Close => format!("would close {size} ${} {side} on {venue}", self.symbol),
+            (PerpOrderAction::Open, None) => format!(
+                "would open {size} ${symbol} {side} on {venue}, {}x on ${} margin{exits}",
+                self.leverage,
+                self.margin_usd.normalize()
+            ),
+            (PerpOrderAction::Close, _) => format!("would close {size} ${symbol} {side} on {venue}"),
+        }
+    }
+
+    fn request(&self, client_id: Uuid) -> OrderRequest {
+        let is_close = self.action == PerpOrderAction::Close;
+        let buys = (self.side == PerpSide::Long) != is_close;
+        let kind = match self.limit {
+            Some(price) => OrderKind::Limit { price, tif: TimeInForce::Gtc },
+            None => OrderKind::Market { slippage_bps: Some(SLIPPAGE_BPS) },
+        };
+        OrderRequest {
+            client_id: client_id.to_string(),
+            symbol: self.symbol.clone(),
+            side: if buys { OrderSide::Buy } else { OrderSide::Sell },
+            outcome: None,
+            kind,
+            size: Size::Base(self.size),
+            reduce_only: is_close,
+            leverage: None,
+            take_profit: trigger(self.exits.take_profit),
+            stop_loss: trigger(self.exits.stop_loss),
         }
     }
 }
 
-fn planned_open(quote: &Quote, sol_lamports: u64) -> PlannedOrder {
+fn side_name(side: PerpSide) -> &'static str {
+    match side {
+        PerpSide::Long => "long",
+        PerpSide::Short => "short",
+    }
+}
+
+fn perp_side(side: desk_model::Side) -> PerpSide {
+    match side {
+        desk_model::Side::Short => PerpSide::Short,
+        _ => PerpSide::Long,
+    }
+}
+
+fn planned_open(quote: &Quote, sol_lamports: u64, limit: Option<Decimal>, exits: Exits) -> PlannedOrder {
     PlannedOrder {
         venue: quote.venue,
         symbol: quote.symbol.clone(),
@@ -278,55 +413,59 @@ fn planned_open(quote: &Quote, sol_lamports: u64) -> PlannedOrder {
         margin_usd: quote.margin_usd,
         mark_price: quote.venue_price,
         sol_lamports,
+        limit,
+        exits,
     }
 }
 
-/// Closes the first open position found on the user's venues. Closing never counts against
-/// the SOL limits.
+/// The first open position on the user's venues.
+async fn open_position(
+    state: &AppState,
+    symbol: &str,
+    venues: &[PerpVenue],
+    owner: &Pubkey,
+) -> Result<(PerpVenue, Position), PerpError> {
+    for venue in venues {
+        if let Some(position) = state.venues.position(*venue, owner, symbol).await? {
+            return Ok((*venue, position));
+        }
+    }
+    Err(PerpError::NoPosition(symbol.to_owned()))
+}
+
+/// Reduce-only market close of `percent` of the first open position found. Closing never
+/// counts against the SOL limits.
 async fn planned_close(
     state: &AppState,
     symbol: &str,
     venues: &[PerpVenue],
     owner: &Pubkey,
+    percent: Decimal,
 ) -> Result<PlannedOrder, PerpError> {
-    for venue in venues {
-        let Some(position) = state.venues.position(*venue, owner, symbol).await? else {
-            continue;
-        };
-        let side = match position.side {
-            desk_model::Side::Short => PerpSide::Short,
-            _ => PerpSide::Long,
-        };
-        return Ok(PlannedOrder {
-            venue: *venue,
-            symbol: symbol.to_owned(),
-            action: PerpOrderAction::Close,
-            side,
-            size: Decimal::from_f64(position.size).unwrap_or_default(),
-            leverage: 1,
-            margin_usd: Decimal::from_f64(position.margin).unwrap_or_default().round_dp(6),
-            mark_price: Decimal::from_f64(position.mark).unwrap_or_default(),
-            sol_lamports: 0,
-        });
-    }
-    Err(PerpError::NoPosition(symbol.to_owned()))
+    let (venue, position) = open_position(state, symbol, venues, owner).await?;
+    let held = Decimal::from_f64(position.size).unwrap_or_default();
+    Ok(PlannedOrder {
+        venue,
+        symbol: symbol.to_owned(),
+        action: PerpOrderAction::Close,
+        side: perp_side(position.side),
+        size: close_size(held, percent),
+        leverage: 1,
+        margin_usd: (Decimal::from_f64(position.margin).unwrap_or_default() * percent / Decimal::ONE_HUNDRED)
+            .round_dp(6),
+        mark_price: Decimal::from_f64(position.mark).unwrap_or_default(),
+        sol_lamports: 0,
+        limit: None,
+        exits: Exits::default(),
+    })
 }
 
-fn order_request(order: &PlannedOrder, client_id: Uuid) -> OrderRequest {
-    let is_close = order.action == PerpOrderAction::Close;
-    let buys = (order.side == PerpSide::Long) != is_close;
-    OrderRequest {
-        client_id: client_id.to_string(),
-        symbol: order.symbol.clone(),
-        side: if buys { OrderSide::Buy } else { OrderSide::Sell },
-        outcome: None,
-        kind: OrderKind::Market { slippage_bps: Some(SLIPPAGE_BPS) },
-        size: Size::Base(order.size),
-        reduce_only: is_close,
-        leverage: None,
-        take_profit: None,
-        stop_loss: None,
+/// `percent` of `held`; 100% is exactly `held` so a full close leaves no dust.
+fn close_size(held: Decimal, percent: Decimal) -> Decimal {
+    if percent >= Decimal::ONE_HUNDRED {
+        return held;
     }
+    (held * percent / Decimal::ONE_HUNDRED).round_dp(8)
 }
 
 async fn send(
@@ -336,15 +475,13 @@ async fn send(
     owner: &Pubkey,
     order: PlannedOrder,
     quote: Option<Quote>,
-    sol_usd: Decimal,
 ) -> Result<Receipt, PerpError> {
+    let delegate = open_delegate(state, request.user_id, order.venue).await?;
     if request.dry_run || state.config.dry_run {
+        simulate(state, &order, *owner, &delegate).await?;
         return Err(SpotError::DryRun(order.preview()).into());
     }
-    let account = repo::account(&state.db, request.user_id, order.venue)
-        .await?
-        .ok_or(PerpError::NoVenue)?;
-    let delegate = state.venues.vault.open(&account.delegate_secret)?;
+    let sol_usd = state.coingecko.sol_price_usd().await?;
     let fee_lamports = fees::fee_lamports(sol_usd);
     let order_id = repo::insert_order(
         &state.db,
@@ -365,12 +502,9 @@ async fn send(
     )
     .await?;
 
-    let placed = state
-        .venues
-        .place(order.venue, &order_request(&order, order_id), owner, &delegate)
-        .await;
+    let placed = place(state, &order, order_id, *owner, &delegate).await;
     let result = match placed {
-        Ok(result) if matches!(result.status, OrderStatus::Filled | OrderStatus::PartiallyFilled) => result,
+        Ok(result) if is_placed(&result, order.limit.is_some()) => result,
         Ok(result) => {
             let reason = result.message.unwrap_or_else(|| format!("{:?}", result.status));
             fail(state, order_id, result.tx_signature.as_deref(), &reason).await?;
@@ -378,11 +512,11 @@ async fn send(
         }
         Err(error) => {
             fail(state, order_id, None, &error.to_string()).await?;
-            return Err(error.into());
+            return Err(error);
         }
     };
 
-    // A filled order whose fee couldn't be charged is recorded as failed (the fill is kept).
+    // A placed order whose fee couldn't be charged is recorded as failed (the order is kept).
     let fee = fees::charge(state, wallet, fee_lamports).await;
     if let Err(error) = &fee {
         tracing::warn!(%order_id, "perp fee charge failed: {error:#}");
@@ -406,11 +540,48 @@ async fn send(
         symbol: order.symbol,
         action: request.intent.action,
         side: order.side,
-        size: Decimal::from_f64(result.filled_size).unwrap_or(order.size),
+        size: Decimal::from_f64(result.filled_size).filter(|s| !s.is_zero()).unwrap_or(order.size),
         fill_price,
+        resting: result.status == OrderStatus::Open,
         quote,
         signature: result.tx_signature,
     })
+}
+
+/// Market orders must fill; a limit order may also rest on the book.
+fn is_placed(result: &OrderResult, is_limit: bool) -> bool {
+    match result.status {
+        OrderStatus::Filled | OrderStatus::PartiallyFilled => true,
+        OrderStatus::Open => is_limit,
+        _ => false,
+    }
+}
+
+/// Dry runs simulate the exact tx the delegate would send, so a preview that says OK lands.
+async fn simulate(state: &AppState, order: &PlannedOrder, owner: Pubkey, delegate: &KeySigner) -> Result<(), PerpError> {
+    let payer = Pubkey::from_base58(&state.venues.relayer.address()).map_err(VenueError::from)?;
+    state
+        .venues
+        .live(order.venue)?
+        .simulate_delegated(&order.request(Uuid::new_v4()), &owner, &delegate.pubkey(), &payer)
+        .await
+        .map_err(VenueError::from)?;
+    Ok(())
+}
+
+async fn place(
+    state: &AppState,
+    order: &PlannedOrder,
+    order_id: Uuid,
+    owner: Pubkey,
+    delegate: &KeySigner,
+) -> Result<OrderResult, PerpError> {
+    let delegation = state.venues.delegation(owner, delegate);
+    let phoenix = state.venues.live(order.venue)?;
+    Ok(phoenix
+        .place_delegated(&order.request(order_id), &delegation)
+        .await
+        .map_err(VenueError::from)?)
 }
 
 async fn fail(state: &AppState, order_id: Uuid, venue_ref: Option<&str>, reason: &str) -> Result<(), PerpError> {
@@ -422,6 +593,42 @@ async fn fail(state: &AppState, order_id: Uuid, venue_ref: Option<&str>, reason:
         error: Some(reason),
     };
     Ok(repo::finish_order(&state.db, order_id, &outcome).await?)
+}
+
+/// CoinGecko's perp tickers for `symbol` on our venues.
+async fn coin_tickers(state: &AppState, symbol: &str) -> anyhow::Result<Vec<PerpTicker>> {
+    let exchanges = PerpVenue::ALL.map(PerpVenue::coingecko_id);
+    Ok(state
+        .coingecko
+        .perp_tickers(&exchanges)
+        .await?
+        .into_iter()
+        .filter(|t| t.index_id.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(symbol)))
+        .collect())
+}
+
+fn coin_id(tickers: &[PerpTicker]) -> Option<String> {
+    tickers.iter().find_map(|t| t.coin_id.clone())
+}
+
+/// The coin's CoinGecko logo; logos barely change, so cached for a week.
+pub async fn coin_image(state: &AppState, symbol: &str) -> Option<String> {
+    const TTL: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+    let (key, state_c, symbol_c) = (format!("perp:image:{symbol}"), state.clone(), symbol.to_owned());
+    let image = state
+        .cache
+        .get_or_fetch(&state.redis, &key, TTL, move || async move {
+            let Some(id) = coin_id(&coin_tickers(&state_c, &symbol_c).await?) else {
+                return Ok(None);
+            };
+            let markets = state_c.coingecko.coin_markets(&id).await?;
+            Ok(markets[0]["image"].as_str().map(str::to_owned))
+        })
+        .await;
+    image.unwrap_or_else(|error| {
+        tracing::warn!(symbol, "perp logo lookup failed: {error:#}");
+        None
+    })
 }
 
 /// Liquidation price ignoring maintenance margin and fees (see `risk::liquidation_distance`).
@@ -449,18 +656,55 @@ mod tests {
             margin_usd: Decimal::TEN,
             mark_price: Decimal::from(57),
             sol_lamports: 0,
+            limit: None,
+            exits: Exits::default(),
         }
     }
 
     #[test]
     fn open_follows_side_and_close_reverses_it() {
         let id = Uuid::nil();
-        let long_open = order_request(&planned(PerpSide::Long, PerpOrderAction::Open), id);
+        let long_open = planned(PerpSide::Long, PerpOrderAction::Open).request(id);
         assert_eq!((long_open.side, long_open.reduce_only), (OrderSide::Buy, false));
-        let long_close = order_request(&planned(PerpSide::Long, PerpOrderAction::Close), id);
+        let long_close = planned(PerpSide::Long, PerpOrderAction::Close).request(id);
         assert_eq!((long_close.side, long_close.reduce_only), (OrderSide::Sell, true));
-        let short_close = order_request(&planned(PerpSide::Short, PerpOrderAction::Close), id);
+        let short_close = planned(PerpSide::Short, PerpOrderAction::Close).request(id);
         assert_eq!(short_close.side, OrderSide::Buy);
+    }
+
+    #[test]
+    fn limit_orders_rest_with_exits_attached() {
+        let exits = Exits { take_profit: Some(Decimal::from(70)), stop_loss: Some(Decimal::from(50)) };
+        let order = PlannedOrder { limit: Some(Decimal::from(55)), exits, ..planned(PerpSide::Long, PerpOrderAction::Open) };
+        let request = order.request(Uuid::nil());
+        assert_eq!(request.kind, OrderKind::Limit { price: Decimal::from(55), tif: TimeInForce::Gtc });
+        assert_eq!(request.take_profit.map(|t| t.trigger_price), Some(Decimal::from(70)));
+        assert_eq!(request.stop_loss.map(|t| t.trigger_price), Some(Decimal::from(50)));
+    }
+
+    #[test]
+    fn partial_closes_take_a_share_and_full_closes_take_everything() {
+        let held = Decimal::new(2681923, 7);
+        assert_eq!(close_size(held, Decimal::ONE_HUNDRED), held);
+        assert_eq!(close_size(held, Decimal::from(50)), Decimal::new(13409615, 8));
+        assert_eq!(close_size(held, Decimal::from(25)), Decimal::new(67048075, 9).round_dp(8));
+    }
+
+    #[test]
+    fn resting_counts_as_placed_only_for_limits() {
+        let result = |status| OrderResult {
+            client_id: String::new(),
+            venue_order_id: None,
+            status,
+            filled_size: 0.0,
+            avg_price: None,
+            tx_signature: None,
+            message: None,
+        };
+        assert!(is_placed(&result(OrderStatus::Open), true));
+        assert!(!is_placed(&result(OrderStatus::Open), false));
+        assert!(is_placed(&result(OrderStatus::Filled), false));
+        assert!(!is_placed(&result(OrderStatus::Rejected), true));
     }
 
     #[test]

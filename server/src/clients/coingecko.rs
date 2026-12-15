@@ -175,6 +175,15 @@ impl CoingeckoClient {
             );
             quotes.extend(parse_quotes(&self.get::<serde_json::Value>(&path).await?));
         }
+        // Onchain pricing returns null for some majors (USDC); fall back to aggregated prices.
+        let unpriced: Vec<&str> = mints.iter().map(String::as_str).filter(|m| !quotes.contains_key(*m)).collect();
+        for chunk in unpriced.chunks(BATCH) {
+            let path = format!(
+                "/simple/token_price/{NETWORK}?contract_addresses={}&vs_currencies=usd&include_24hr_change=true",
+                chunk.join(",")
+            );
+            quotes.extend(parse_simple_quotes(&self.get::<serde_json::Value>(&path).await?));
+        }
         Ok(quotes)
     }
 
@@ -205,6 +214,30 @@ impl CoingeckoClient {
         let path = format!("/onchain/networks/{NETWORK}/tokens/{mint}/info");
         let envelope: Envelope<Resource<TokenInfo>> = self.get(&path).await?;
         Ok(envelope.data.attributes)
+    }
+
+    /// Raw onchain token (market data) with its top pools included.
+    pub async fn onchain_token(&self, mint: &str) -> Result<serde_json::Value> {
+        self.get(&format!("/onchain/networks/{NETWORK}/tokens/{mint}?include=top_pools")).await
+    }
+
+    /// Raw onchain token info (description, socials, holders, GT score).
+    pub async fn onchain_token_info(&self, mint: &str) -> Result<serde_json::Value> {
+        self.get(&format!("/onchain/networks/{NETWORK}/tokens/{mint}/info")).await
+    }
+
+    pub async fn coin_markets(&self, coin_id: &str) -> Result<serde_json::Value> {
+        self.get(&format!("/coins/markets?vs_currency=usd&ids={coin_id}")).await
+    }
+
+    pub async fn coin_chart(&self, coin_id: &str, days: u32) -> Result<serde_json::Value> {
+        self.get(&format!("/coins/{coin_id}/market_chart?vs_currency=usd&days={days}")).await
+    }
+
+    /// `timeframe` minute|hour|day, each bar `aggregate` of them (minute: 1/5/15, hour: 1/4/12).
+    pub async fn pool_ohlcv(&self, pool: &str, timeframe: &str, aggregate: u32, limit: u32) -> Result<serde_json::Value> {
+        let path = format!("/onchain/networks/{NETWORK}/pools/{pool}/ohlcv/{timeframe}?aggregate={aggregate}&limit={limit}");
+        self.get(&path).await
     }
 
     pub async fn token_pools(&self, mint: &str) -> Result<Vec<Pool>> {
@@ -315,7 +348,10 @@ fn rank_symbol_matches(
     let mut by_mint: HashMap<String, TokenMatch> = envelope
         .included
         .into_iter()
-        .filter(|token| token.attributes.symbol.eq_ignore_ascii_case(symbol))
+        // Some listed tokens carry a `$` in their onchain symbol ($WIF), so ignore it on both sides.
+        .filter(|token| {
+            token.attributes.symbol.trim_start_matches('$').eq_ignore_ascii_case(symbol.trim_start_matches('$'))
+        })
         .map(|token| {
             let mint = mint_from_id(&token.id).to_owned();
             let token_match = TokenMatch {
@@ -361,6 +397,17 @@ fn parse_quotes(body: &serde_json::Value) -> HashMap<String, TokenQuote> {
         .collect()
 }
 
+fn parse_simple_quotes(body: &serde_json::Value) -> HashMap<String, TokenQuote> {
+    body.as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(mint, entry)| {
+            let quote = TokenQuote { price_usd: number(&entry["usd"])?, change_24h: number(&entry["usd_24h_change"]) };
+            Some((mint.clone(), quote))
+        })
+        .collect()
+}
+
 fn parse_meta(body: &serde_json::Value) -> HashMap<String, TokenMeta> {
     body["data"]
         .as_array()
@@ -382,6 +429,18 @@ fn parse_meta(body: &serde_json::Value) -> HashMap<String, TokenMeta> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_aggregated_token_prices() {
+        let body = serde_json::json!({
+            "EPjF": {"usd": 0.999671, "usd_24h_change": -0.0066},
+            "Bad": {}
+        });
+        let quotes = parse_simple_quotes(&body);
+        assert_eq!(quotes.len(), 1);
+        assert_eq!(quotes["EPjF"].price_usd, 0.999671);
+        assert_eq!(quotes["EPjF"].change_24h, Some(-0.0066));
+    }
 
     #[test]
     fn parses_batch_quotes_and_token_metadata() {
@@ -421,5 +480,13 @@ mod tests {
         assert_eq!(matches[0].mint, "BONK");
         assert_eq!(matches[0].reserve_usd, Decimal::from(180_000));
         assert_eq!(matches[1].mint, "FAKE");
+    }
+
+    #[test]
+    fn dollar_prefixed_symbols_match() {
+        let fixture = SEARCH_FIXTURE.replace(r#""symbol":"Bonk","coingecko_coin_id":"bonk""#, r#""symbol":"$BONK","coingecko_coin_id":"bonk""#);
+        let matches = rank_symbol_matches("bonk", serde_json::from_str(&fixture).unwrap());
+        assert_eq!(matches[0].mint, "BONK", "the listed $BONK beats a copycat named BONK");
+        assert_eq!(rank_symbol_matches("$bonk", serde_json::from_str(&fixture).unwrap())[0].mint, "BONK");
     }
 }

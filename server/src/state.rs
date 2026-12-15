@@ -32,6 +32,9 @@ pub struct AppState {
     pub jupiter: JupiterClient,
     pub rpc: SolanaRpc,
     pub venues: Arc<Venues>,
+    /// Live Phoenix bars and marks for open charts (one shared upstream socket).
+    pub feed: Arc<crate::services::perps::feed::Feed>,
+    pub cache: crate::services::cache::Cache,
     pub predict: Arc<desk_jup_predict::JupPredict>,
     /// Per-user change hints for open `/events` streams (fed by `bus::ui::listen` in the API).
     pub ui_events: tokio::sync::broadcast::Sender<crate::bus::ui::UiEvent>,
@@ -54,12 +57,15 @@ impl AppState {
         let privy = PrivyClient::connect(&config.privy)
             .await
             .context("initialising Privy client")?;
+        let venues = Arc::new(Venues::new(&config)?);
         Ok(Self {
+            feed: crate::services::perps::feed::Feed::new(venues.clone()),
+            cache: Default::default(),
             x: XClient::new(&config.x),
             coingecko: CoingeckoClient::new(&config.coingecko_api_key),
             jupiter: JupiterClient::new(config.jupiter_api_key.clone()),
             rpc: SolanaRpc::new(&config.solana_rpc_url),
-            venues: Arc::new(Venues::new(&config)?),
+            venues,
             predict: Arc::new(desk_jup_predict::JupPredict::new(desk_jup_predict::Config {
                 api_key: config.jupiter_api_key.clone(),
                 ..desk_jup_predict::Config::new(&config.solana_rpc_url)

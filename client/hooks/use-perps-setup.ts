@@ -30,7 +30,7 @@ export function usePerpsSetup() {
           const { signedTransaction } = await signTransaction({ transaction, wallet });
           step = await api.registerPhoenix(getAccessToken, bytesToBase64(signedTransaction));
         } else {
-          const { signature } = await signAndSendTransaction({ transaction, wallet });
+          const { signature } = await signAndSendTransaction({ transaction, wallet, options: { optimisticBroadcast: true } });
           step = await api.confirmPhoenix(getAccessToken, bytesToBase58(signature));
         }
       }
@@ -51,7 +51,7 @@ export function usePerpsSetup() {
       const wallet = wallets.find((w) => w.address === walletAddress);
       if (!wallet) throw new Error("wallet not connected");
       const { transaction } = await api.perpFunds(getAccessToken, venue, direction, usdc);
-      const { signature } = await signAndSendTransaction({ transaction: base64ToBytes(transaction), wallet });
+      const { signature } = await signAndSendTransaction({ transaction: base64ToBytes(transaction), wallet, options: { optimisticBroadcast: true } });
       return bytesToBase58(signature);
     },
     [wallets, signAndSendTransaction, getAccessToken],

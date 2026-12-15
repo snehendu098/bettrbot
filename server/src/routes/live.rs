@@ -20,6 +20,8 @@ use crate::routes::auth::Caller;
 use crate::services::activity::{self, ActivityItem};
 use crate::services::holdings::{self, Holdings};
 use crate::services::portfolio::{self, Point, Range};
+use crate::services::swap;
+use crate::services::token_details;
 use crate::state::AppState;
 
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -96,10 +98,68 @@ pub async fn public_config(State(state): State<AppState>) -> Json<Value> {
     Json(json!({ "dry_run": state.config.dry_run }))
 }
 
+#[derive(Deserialize)]
+pub struct SwapInput {
+    from: swap::Asset,
+    amount: rust_decimal::Decimal,
+}
+
+/// Unsigned SOL ⇄ USDC swap for the user's own wallet; the web app signs and sends it.
+pub async fn swap(
+    State(state): State<AppState>,
+    caller: Caller,
+    Json(input): Json<SwapInput>,
+) -> AppResult<Json<swap::SwapQuote>> {
+    let (_, wallet) = account(&state, caller).await?;
+    Ok(Json(swap::build(&state, &wallet.address, input.from, input.amount).await?))
+}
+
+#[derive(Deserialize)]
+pub struct DetailsQuery {
+    range: Option<token_details::ChartRange>,
+}
+
+/// CoinGecko token page data. The mint lands in CoinGecko URLs, so it must be a real address.
+pub async fn token_details(
+    State(state): State<AppState>,
+    caller: Caller,
+    axum::extract::Path(mint): axum::extract::Path<String>,
+    Query(query): Query<DetailsQuery>,
+) -> AppResult<Json<token_details::TokenDetails>> {
+    caller.registered()?;
+    if !crate::services::rules::is_solana_address(&mint) {
+        return Err(AppError::BadRequest("not a token address".into()));
+    }
+    let range = query.range.unwrap_or(token_details::ChartRange::Week);
+    Ok(Json(token_details::load(&state, &mint, range).await?))
+}
+
 async fn account(state: &AppState, caller: Caller) -> AppResult<(User, Wallet)> {
     let user = caller.registered()?;
     let wallet = wallets::find_by_user(&state.db, user.id)
         .await?
         .ok_or(AppError::NotFound("wallet"))?;
     Ok((user, wallet))
+}
+
+#[derive(Deserialize)]
+pub struct PoolCandlesQuery {
+    interval: String,
+}
+
+/// `GET /tokens/pools/{pool}/candles?interval=1m|5m|1h|1d`: GeckoTerminal bars for the chart.
+pub async fn pool_candles(
+    State(state): State<AppState>,
+    caller: Caller,
+    axum::extract::Path(pool): axum::extract::Path<String>,
+    Query(query): Query<PoolCandlesQuery>,
+) -> AppResult<Json<Vec<desk_model::Candle>>> {
+    caller.registered()?;
+    if !crate::services::rules::is_solana_address(&pool) {
+        return Err(AppError::BadRequest("pool must be a Solana address".into()));
+    }
+    if crate::services::perps::candles::interval_secs(&query.interval).is_none() {
+        return Err(AppError::BadRequest("interval must be one of 1m, 5m, 1h, 1d".into()));
+    }
+    Ok(Json(token_details::pool_candles(&state, &pool, &query.interval).await?))
 }

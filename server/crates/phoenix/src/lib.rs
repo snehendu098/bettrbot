@@ -270,6 +270,43 @@ impl Phoenix {
             .await
     }
 
+    /// `simulate_order` as `owner`'s position authority `delegate` would send it, `payer` paying
+    /// the fee. Read-only.
+    pub async fn simulate_delegated(
+        &self,
+        req: &OrderRequest,
+        owner: &Pubkey,
+        delegate: &Pubkey,
+        payer: &Pubkey,
+    ) -> Result<u64> {
+        let (ixs, _) = self.delegated_ixs(req, owner, delegate, payer).await?;
+        self.simulate(&ixs, payer).await.map(|(cu, _)| cu)
+    }
+
+    /// The order's ixs re-signed for the delegate, and its size in lots. TP/SL needs the
+    /// trader's one-time conditional-orders account: created first if missing, rent by `payer`.
+    async fn delegated_ixs(
+        &self,
+        req: &OrderRequest,
+        owner: &Pubkey,
+        delegate: &Pubkey,
+        payer: &Pubkey,
+    ) -> Result<(Vec<Instruction>, u64)> {
+        let plan = self.build_order(req, owner).await?;
+        let mut ixs = plan.ixs();
+        let owner_spk = tx::spk(owner);
+        let has_tpsl = req.take_profit.is_some() || req.stop_loss.is_some();
+        if has_tpsl && self.conditional_orders(&owner_spk).await?.is_none() {
+            ixs.insert(0, tx::create_conditional_orders_ix(owner_spk)?);
+        }
+        let (delegate, payer) = (tx::spk(delegate), tx::spk(payer));
+        let ixs = ixs
+            .into_iter()
+            .map(|ix| tx::as_position_authority(ix, &owner_spk, delegate, payer))
+            .collect();
+        Ok((ixs, plan.lots))
+    }
+
     /// `simulate_order` for orders packed into one tx, as `place_orders` sends them.
     pub async fn simulate_orders(&self, reqs: &[OrderRequest], authority: &Pubkey) -> Result<u64> {
         let mut ixs = Vec::new();
@@ -322,6 +359,65 @@ impl Phoenix {
         })
         .await
         .map(drop)
+    }
+
+    /// Cancels one resting order, or one TP/SL leg ("cond:gt" / "cond:lt").
+    async fn cancel_ixs(&self, symbol: &str, venue_order_id: &str, authority: SPubkey) -> Result<Vec<Instruction>> {
+        let (m, keys) = self.market(symbol).await?;
+        match tx::parse_conditional_order_id(venue_order_id)? {
+            Some(direction) => self.tpsl_cancel_ixs(&m, authority, direction).await,
+            None => Ok(vec![tx::cancel_ix(&m, &keys, authority, venue_order_id)?]),
+        }
+    }
+
+    /// One `cancel_all` per market with resting orders (TP/SL legs are left alone), and how
+    /// many orders that cancels.
+    async fn cancel_all_ixs(&self, owner: &Pubkey, symbol: Option<&str>) -> Result<(Vec<Instruction>, u32)> {
+        let acct = self.fetch_account(owner).await?;
+        let mut per_market: BTreeMap<String, u32> = BTreeMap::new();
+        for o in &acct.open_orders {
+            if o.order_type.is_trigger() || symbol.is_some_and(|s| s != o.symbol) {
+                continue;
+            }
+            *per_market.entry(o.symbol.clone()).or_default() += 1;
+        }
+        let mut ixs = Vec::with_capacity(per_market.len());
+        for sym in per_market.keys() {
+            let (m, keys) = self.market(sym).await?;
+            ixs.push(tx::cancel_all_ix(&m, &keys, tx::spk(owner))?);
+        }
+        Ok((ixs, per_market.values().sum()))
+    }
+
+    /// TP/SL on the whole position: replaces the legs in the given directions.
+    async fn tpsl_ixs(
+        &self,
+        symbol: &str,
+        position_side: Side,
+        take_profit: Option<&TpSl>,
+        stop_loss: Option<&TpSl>,
+        authority: SPubkey,
+    ) -> Result<Tpsl> {
+        let long = match position_side {
+            Side::Long => true,
+            Side::Short => false,
+            other => return Err(reject("local_side", format!("{other:?} is not a perp side"))),
+        };
+        let (m, keys) = self.market(symbol).await?;
+        let pair = tx::trigger_pair(take_profit, stop_loss, long, &m.units())?
+            .ok_or_else(|| reject("local_tpsl", "no TP or SL given"))?;
+        let place = tx::position_tpsl_ix(&m, &keys, authority, pair)?;
+        let Some(data) = self.conditional_orders(&authority).await? else {
+            return Ok(Tpsl::FirstEver(place));
+        };
+        let replaced = [
+            pair.greater.map(|_| Direction::GreaterThan),
+            pair.less.map(|_| Direction::LessThan),
+        ];
+        let directions: Vec<Direction> = replaced.into_iter().flatten().collect();
+        let mut ixs = self.leg_cancel_ixs(&m, authority, &data, &directions).await?;
+        ixs.push(place);
+        Ok(Tpsl::Replace(ixs))
     }
 
     /// Cancel instructions for one TP/SL leg ("cond:gt" / "cond:lt") on `symbol`.
@@ -845,29 +941,81 @@ impl Phoenix {
         Ok(tx::tx_delegates(&t, &tx::spk(authority), &tx::spk(delegate)))
     }
 
-    /// STATE-CHANGING: market order on `owner`'s cross account, signed by its position
-    /// authority `delegate`; `payer` pays the network fee. No TP/SL; the caller dedupes.
-    pub async fn place_market_delegated(
-        &self,
-        req: &OrderRequest,
-        owner: &Pubkey,
-        delegate: &dyn Signer,
-        payer: &dyn Signer,
-    ) -> Result<OrderResult> {
-        let is_plain_market = matches!(req.kind, OrderKind::Market { .. })
-            && req.take_profit.is_none()
-            && req.stop_loss.is_none();
-        if !is_plain_market {
-            return Err(reject("unsupported", "delegated orders are plain market orders"));
-        }
-        let plan = self.build_order(req, owner).await?;
-        let ix = tx::delegated_market_ix(plan.ix, tx::spk(&delegate.pubkey()));
-        let (sig, _) = self
-            .submit_by(&[ix], &[payer, delegate], SignPurpose::Trade, async |_: &str, _: u64| Ok(()))
+    /// STATE-CHANGING: `req` on `d.owner`'s cross account, signed by its position authority.
+    /// The caller dedupes.
+    pub async fn place_delegated(&self, req: &OrderRequest, d: &Delegated<'_>) -> Result<OrderResult> {
+        let (ixs, lots) = self
+            .delegated_ixs(req, &d.owner, &d.delegate.pubkey(), &d.payer.pubkey())
             .await?;
-        self.result_from_chain(&sig, &req.symbol, Some(plan.lots), &req.client_id)
-            .await
+        let sig = self.send_delegated_raw(&ixs, d).await?;
+        self.result_from_chain(&sig, &req.symbol, Some(lots), &req.client_id).await
     }
+
+    /// STATE-CHANGING: cancels one resting order or TP/SL leg.
+    pub async fn cancel_delegated(&self, symbol: &str, venue_order_id: &str, d: &Delegated<'_>) -> Result<()> {
+        let ixs = self.cancel_ixs(symbol, venue_order_id, tx::spk(&d.owner)).await?;
+        self.send_delegated(ixs, d).await
+    }
+
+    /// STATE-CHANGING: cancels every resting order on `symbol` (all markets if None); returns
+    /// how many.
+    pub async fn cancel_all_delegated(&self, symbol: Option<&str>, d: &Delegated<'_>) -> Result<u32> {
+        let (ixs, cancelled) = self.cancel_all_ixs(&d.owner, symbol).await?;
+        for chunk in ixs.chunks(MAX_CANCEL_ALL_PER_TX) {
+            self.send_delegated(chunk.to_vec(), d).await?;
+        }
+        Ok(cancelled)
+    }
+
+    /// STATE-CHANGING: TP/SL on the open position.
+    pub async fn set_tpsl_delegated(
+        &self,
+        symbol: &str,
+        position_side: Side,
+        take_profit: Option<&TpSl>,
+        stop_loss: Option<&TpSl>,
+        d: &Delegated<'_>,
+    ) -> Result<()> {
+        let owner = tx::spk(&d.owner);
+        let ixs = match self.tpsl_ixs(symbol, position_side, take_profit, stop_loss, owner).await? {
+            Tpsl::Replace(ixs) => ixs,
+            Tpsl::FirstEver(place) => vec![tx::create_conditional_orders_ix(owner)?, place],
+        };
+        self.send_delegated(ixs, d).await
+    }
+
+    async fn send_delegated(&self, ixs: Vec<Instruction>, d: &Delegated<'_>) -> Result<()> {
+        let owner = tx::spk(&d.owner);
+        let (delegate, payer) = (tx::spk(&d.delegate.pubkey()), tx::spk(&d.payer.pubkey()));
+        let ixs: Vec<Instruction> = ixs
+            .into_iter()
+            .map(|ix| tx::as_position_authority(ix, &owner, delegate, payer))
+            .collect();
+        self.send_delegated_raw(&ixs, d).await.map(drop)
+    }
+
+    /// Sends already re-signed ixs; fails unless the tx landed without error.
+    async fn send_delegated_raw(&self, ixs: &[Instruction], d: &Delegated<'_>) -> Result<String> {
+        let (sig, _) = self
+            .submit_by(ixs, &[d.payer, d.delegate], SignPurpose::Trade, async |_: &str, _: u64| Ok(()))
+            .await?;
+        Ok(sig)
+    }
+}
+
+/// Who sends for a delegated trader: `delegate` is `owner`'s position authority (trades only,
+/// never withdraws); `payer` pays network fees and any rent.
+pub struct Delegated<'a> {
+    pub owner: Pubkey,
+    pub delegate: &'a dyn Signer,
+    pub payer: &'a dyn Signer,
+}
+
+/// TP/SL ixs: replacing legs in the existing conditional-orders account, or the first TP/SL,
+/// which needs that account created first.
+enum Tpsl {
+    Replace(Vec<Instruction>),
+    FirstEver(Instruction),
 }
 
 fn rejected(client_id: &str, sig: &str, msg: &str) -> OrderResult {
@@ -1048,12 +1196,7 @@ impl Venue for Phoenix {
         venue_order_id: &str,
         signer: &dyn Signer,
     ) -> Result<()> {
-        let (m, keys) = self.market(symbol).await?;
-        let authority = tx::spk(&signer.pubkey());
-        let ixs = match tx::parse_conditional_order_id(venue_order_id)? {
-            Some(direction) => self.tpsl_cancel_ixs(&m, authority, direction).await?,
-            None => vec![tx::cancel_ix(&m, &keys, authority, venue_order_id)?],
-        };
+        let ixs = self.cancel_ixs(symbol, venue_order_id, tx::spk(&signer.pubkey())).await?;
         self.submit_trade(&ixs, signer).await
     }
 
@@ -1066,62 +1209,21 @@ impl Venue for Phoenix {
         stop_loss: Option<&TpSl>,
         signer: &dyn Signer,
     ) -> Result<()> {
-        let long = match position_side {
-            Side::Long => true,
-            Side::Short => false,
-            other => {
-                return Err(reject(
-                    "local_side",
-                    format!("{other:?} is not a perp side"),
-                ));
-            }
-        };
-        let (m, keys) = self.market(symbol).await?;
         let authority = tx::spk(&signer.pubkey());
-        let pair = tx::trigger_pair(take_profit, stop_loss, long, &m.units())?
-            .ok_or_else(|| reject("local_tpsl", "no TP or SL given"))?;
-        let place = tx::position_tpsl_ix(&m, &keys, authority, pair)?;
-        let ixs = match self.conditional_orders(&authority).await? {
-            Some(data) => {
-                let replaced = [
-                    pair.greater.map(|_| Direction::GreaterThan),
-                    pair.less.map(|_| Direction::LessThan),
-                ];
-                let directions: Vec<Direction> = replaced.into_iter().flatten().collect();
-                let mut ixs = self
-                    .leg_cancel_ixs(&m, authority, &data, &directions)
-                    .await?;
-                ixs.push(place);
-                ixs
-            }
-            None => {
-                self.with_new_conditional_account(vec![place], authority)
-                    .await?
-            }
+        let ixs = match self.tpsl_ixs(symbol, position_side, take_profit, stop_loss, authority).await? {
+            Tpsl::Replace(ixs) => ixs,
+            Tpsl::FirstEver(place) => self.with_new_conditional_account(vec![place], authority).await?,
         };
         self.submit_trade(&ixs, signer).await
     }
 
     /// One `cancel_all` per market with resting orders; TP/SL legs are left alone.
     async fn cancel_all(&self, symbol: Option<&str>, signer: &dyn Signer) -> Result<u32> {
-        let acct = self.fetch_account(&signer.pubkey()).await?;
-        let mut per_market: BTreeMap<String, u32> = BTreeMap::new();
-        for o in &acct.open_orders {
-            if o.order_type.is_trigger() || symbol.is_some_and(|s| s != o.symbol) {
-                continue;
-            }
-            *per_market.entry(o.symbol.clone()).or_default() += 1;
-        }
-        let authority = tx::spk(&signer.pubkey());
-        let mut ixs = Vec::with_capacity(per_market.len());
-        for sym in per_market.keys() {
-            let (m, keys) = self.market(sym).await?;
-            ixs.push(tx::cancel_all_ix(&m, &keys, authority)?);
-        }
+        let (ixs, cancelled) = self.cancel_all_ixs(&signer.pubkey(), symbol).await?;
         for chunk in ixs.chunks(MAX_CANCEL_ALL_PER_TX) {
             self.submit_trade(chunk, signer).await?;
         }
-        Ok(per_market.values().sum())
+        Ok(cancelled)
     }
 
     async fn fills(&self, owner: &Pubkey) -> Result<Vec<Fill>> {

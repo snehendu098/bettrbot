@@ -1,5 +1,5 @@
 /* eslint-disable @next/next/no-img-element -- remote token/protocol logos, tiny and pre-sized */
-import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight } from "lucide-react";
 import { cn } from "cn";
 
 import { venueOf } from "@/lib/venues";
@@ -31,10 +31,13 @@ export function AssetAvatar({
   tokens,
   venue,
   transfer,
+  swap,
 }: {
   tokens: TokenRef[];
   venue?: string | null;
   transfer?: keyof typeof ARROW;
+  /** No tokens and no venue: show a swap icon instead of a blank disc. */
+  swap?: boolean;
 }) {
   const v = venueOf(venue);
   const Arrow = transfer && ARROW[transfer];
@@ -49,6 +52,10 @@ export function AssetAvatar({
         <TokenLogo {...tokens[0]} className="absolute inset-0" />
       ) : v ? (
         <img src={v.logo} alt={v.name} className="absolute inset-0 size-10 rounded-full" />
+      ) : swap ? (
+        <span className="absolute inset-0 grid place-items-center rounded-full bg-muted text-muted-foreground">
+          <ArrowLeftRight className="size-4" />
+        </span>
       ) : (
         <span className="absolute inset-0 rounded-full bg-muted" />
       )}

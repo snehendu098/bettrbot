@@ -43,6 +43,7 @@ export function ActivityList({
               tokens={refs(a.tokens)}
               venue={a.venue}
               transfer={a.kind === "send" || a.kind === "receive" ? a.kind : undefined}
+              swap={a.kind === "swap"}
             />
             <div className="min-w-0 flex-1">
               <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

@@ -82,28 +82,46 @@ pub fn perp_receipt(receipt: &perps::Receipt) -> String {
         .fill_price
         .map(|p| format!(" at ${}", p.round_dp(4).normalize()))
         .unwrap_or_default();
-    let size = receipt.size.round_dp(4).normalize();
-    let venue = receipt.venue.name();
-    let tx: String = receipt.signature.iter().flat_map(|s| s.chars().take(8)).collect();
+    let (size, symbol, venue) = (receipt.size.round_dp(4).normalize(), &receipt.symbol, receipt.venue.name());
     let trade = match (receipt.action, &receipt.quote) {
-        (PerpAction::Open { margin_usd, leverage, .. }, Some(quote)) => {
+        (PerpAction::Open { margin_usd, leverage, limit: Some(price), exits, .. }, _) if receipt.resting => format!(
+            "Placed a limit {side} for {size} ${symbol} at ${} on {venue}, {leverage}x on ${} margin.{}",
+            price.normalize(),
+            margin_usd.normalize(),
+            exits_sentence(exits)
+        ),
+        (PerpAction::Open { margin_usd, leverage, exits, .. }, Some(quote)) => {
             let price = receipt.fill_price.unwrap_or(quote.venue_price);
             let liq = perps::rough_liquidation_price(receipt.side, price, leverage)
                 .map(|p| format!(" Liq ~${}.", p.round_dp(2).normalize()))
                 .unwrap_or_default();
             let risk = quote.verdict.reasons.first().cloned().or_else(|| {
-                quote.daily_volatility.map(|v| format!("{} moves ~{:.1}%/day", receipt.symbol, v * 100.0))
+                quote.daily_volatility.map(|v| format!("{symbol} moves ~{:.1}%/day", v * 100.0))
             });
             let risk = risk.map(|r| format!(" {r}.")).unwrap_or_default();
             format!(
-                "Opened {size} ${} {side}{at} on {venue}, {leverage}x on ${} margin.{liq}{risk}",
-                receipt.symbol,
-                margin_usd.normalize()
+                "Opened {size} ${symbol} {side}{at} on {venue}, {leverage}x on ${} margin.{}{liq}{risk}",
+                margin_usd.normalize(),
+                exits_sentence(exits)
             )
         }
-        _ => format!("Closed {size} ${} {side}{at} on {venue}.", receipt.symbol),
+        (PerpAction::Close { percent }, _) if percent < Decimal::ONE_HUNDRED => {
+            format!("Closed {}% ({size} ${symbol} {side}){at} on {venue}.", percent.normalize())
+        }
+        (PerpAction::Cancel, _) => format!("Cancelled your ${symbol} orders on {venue}."),
+        (PerpAction::SetExits(exits), _) => {
+            format!("Set{} on your ${symbol} {side} on {venue}.", perps::exits_text(exits))
+        }
+        _ => format!("Closed {size} ${symbol} {side}{at} on {venue}."),
     };
-    clip(format!("{trade} Tx {tx}…\n{ATTRIBUTION}"))
+    let tx: String = receipt.signature.iter().flat_map(|s| s.chars().take(8)).collect();
+    let tx = if tx.is_empty() { String::new() } else { format!(" Tx {tx}…") };
+    clip(format!("{trade}{tx}\n{ATTRIBUTION}"))
+}
+
+fn exits_sentence(exits: crate::services::intent::Exits) -> String {
+    let text = perps::exits_text(exits);
+    if text.is_empty() { text } else { format!("{text}.") }
 }
 
 pub fn perp_error(error: &PerpError) -> String {
@@ -275,5 +293,49 @@ mod tests {
             predict_preview(&market("Fed cut?"), "TD14", PredictAction::Close),
             "would sell your position on \"Fed cut?\" (TD14)"
         );
+    }
+
+    fn perp_receipt_for(action: PerpAction, resting: bool) -> perps::Receipt {
+        perps::Receipt {
+            venue: crate::services::intent::PerpVenue::Phoenix,
+            symbol: "SOL".into(),
+            action,
+            side: PerpSide::Long,
+            size: Decimal::new(9, 2),
+            fill_price: None,
+            resting,
+            quote: None,
+            signature: Some("5xKqAbcdefgh".into()),
+        }
+    }
+
+    #[test]
+    fn perp_management_replies_say_what_happened() {
+        use crate::services::intent::Exits;
+        let exits = Exits { take_profit: Some(Decimal::from(60)), stop_loss: Some(Decimal::from(52)) };
+        let cases = [
+            (PerpAction::Close { percent: Decimal::from(50) }, "Closed 50% (0.09 $SOL long) on Phoenix."),
+            (PerpAction::Close { percent: Decimal::ONE_HUNDRED }, "Closed 0.09 $SOL long on Phoenix."),
+            (PerpAction::Cancel, "Cancelled your $SOL orders on Phoenix."),
+            (PerpAction::SetExits(exits), "Set TP $60, SL $52 on your $SOL long on Phoenix."),
+        ];
+        for (action, expected) in cases {
+            let text = perp_receipt(&perp_receipt_for(action, false));
+            assert!(text.starts_with(expected), "{text}");
+            assert!(!text.contains("http"));
+        }
+    }
+
+    #[test]
+    fn resting_limit_reply_says_placed_not_opened() {
+        let action = PerpAction::Open {
+            side: PerpSide::Long,
+            margin_usd: Decimal::from(5),
+            leverage: 3,
+            limit: Some(Decimal::from(50)),
+            exits: Default::default(),
+        };
+        let text = perp_receipt(&perp_receipt_for(action, true));
+        assert!(text.starts_with("Placed a limit long for 0.09 $SOL at $50 on Phoenix, 3x on $5 margin."), "{text}");
     }
 }

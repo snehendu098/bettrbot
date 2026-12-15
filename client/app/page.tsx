@@ -1,7 +1,7 @@
 "use client";
 
 import { usePrivy } from "@privy-io/react-auth";
-import { ArrowDownToLine, ArrowUpFromLine, AtSign, Wallet, X } from "lucide-react";
+import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, AtSign, Wallet, X } from "lucide-react";
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useState } from "react";
@@ -9,12 +9,12 @@ import { useState } from "react";
 import { ActivityList } from "@/components/activity-list";
 import { PortfolioChart } from "@/components/portfolio-chart";
 import { Positions } from "@/components/positions";
-import { DepositDialog, WithdrawDialog } from "@/components/wallet-dialogs";
+import { DepositDialog, SwapDialog, type Target, WithdrawDialog } from "@/components/wallet-dialogs";
 import { BOT_USERNAME } from "@/lib/config";
 import { Cmd, Empty, ErrorState, SkeletonRows } from "@/components/ui/states";
 import { useActivity, useHoldings } from "@/hooks/use-data";
 import { useStoredFlag } from "@/hooks/use-stored-flag";
-import { SOL_MINT } from "@/lib/api";
+import { SOL_MINT, type SwapAsset } from "@/lib/api";
 import { useTokenRefs } from "@/hooks/use-token-images";
 
 const focus = "outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-2 ring-offset-background";
@@ -26,12 +26,22 @@ const orb = "grid size-11 place-items-center rounded-full bg-primary-foreground/
 export default function Portfolio() {
   const { user } = usePrivy();
   const wallet = user?.wallet?.address;
-  const [dialog, setDialog] = useState<"deposit" | "withdraw" | null>(null);
+  const [dialog, setDialog] = useState<"deposit" | "withdraw" | "swap" | null>(null);
+  const [depositTarget, setDepositTarget] = useState<Target>("wallet");
+  const [swapFrom, setSwapFrom] = useState<SwapAsset>("SOL");
+  const openSwap = (from: SwapAsset) => {
+    setSwapFrom(from);
+    setDialog("swap");
+  };
+  const openDeposit = (target: Target) => {
+    setDepositTarget(target);
+    setDialog("deposit");
+  };
   const onOpenChange = (o: boolean) => !o && setDialog(null);
 
   return (
     <>
-    <EmptyWalletBanner wallet={wallet} onAddFunds={() => setDialog("deposit")} />
+    <EmptyWalletBanner wallet={wallet} onAddFunds={() => openDeposit("wallet")} />
     <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,1fr)_340px]">
       <section aria-label="Portfolio value" className="min-w-0">
         <PortfolioChart />
@@ -39,7 +49,7 @@ export default function Portfolio() {
 
       <section aria-label="Actions" className="flex flex-col gap-2.5 self-start">
         <div className="grid grid-cols-2 gap-3">
-          <motion.button {...press} className={tile} onClick={() => setDialog("deposit")}>
+          <motion.button {...press} className={tile} onClick={() => openDeposit("wallet")}>
             <span className={orb}>
               <ArrowDownToLine />
             </span>
@@ -51,9 +61,15 @@ export default function Portfolio() {
             </span>
             Withdraw
           </motion.button>
+          <motion.button {...press} className={tile} onClick={() => openSwap("SOL")}>
+            <span className={orb}>
+              <ArrowLeftRight />
+            </span>
+            Swap
+          </motion.button>
           <motion.a
             {...press}
-            className={`${tile} col-span-2`}
+            className={tile}
             href={`https://x.com/intent/post?text=${encodeURIComponent(`@${BOT_USERNAME} `)}`}
             target="_blank"
             rel="noreferrer"
@@ -64,11 +80,12 @@ export default function Portfolio() {
             Trade on X
           </motion.a>
         </div>
-        <DepositDialog open={dialog === "deposit"} onOpenChange={onOpenChange} wallet={wallet} />
+        <DepositDialog key={depositTarget} initialTarget={depositTarget} open={dialog === "deposit"} onOpenChange={onOpenChange} wallet={wallet} />
         <WithdrawDialog open={dialog === "withdraw"} onOpenChange={onOpenChange} wallet={wallet} />
+        <SwapDialog key={swapFrom} initialFrom={swapFrom} open={dialog === "swap"} onOpenChange={onOpenChange} wallet={wallet} />
       </section>
 
-      <Positions />
+      <Positions onSetupPhoenix={() => openDeposit("phoenix")} onSwap={openSwap} />
 
       <section aria-labelledby="activity-h">
         <div className="flex items-baseline justify-between">

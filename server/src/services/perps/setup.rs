@@ -48,6 +48,10 @@ pub struct VenueAccountView {
     pub equity_usd: Option<f64>,
     pub available_usd: Option<f64>,
     pub positions: Vec<desk_model::Position>,
+    /// Resting orders and TP/SL legs.
+    pub open_orders: Vec<desk_model::OpenOrder>,
+    /// CoinGecko logo per symbol in `positions` and `open_orders`.
+    pub images: std::collections::BTreeMap<String, String>,
 }
 
 pub async fn next_step(
@@ -157,13 +161,22 @@ pub async fn accounts(state: &AppState, user: &User) -> AppResult<Vec<VenueAccou
             Some(owner) => state.venues.account(account.venue, owner).await.ok(),
             None => None,
         };
+        let (positions, open_orders) = live.as_ref().map(|a| (a.positions.clone(), a.open_orders.clone())).unwrap_or_default();
+        let symbols: std::collections::BTreeSet<&str> =
+            positions.iter().map(|p| p.symbol.as_str()).chain(open_orders.iter().map(|o| o.symbol.as_str())).collect();
+        let lookups = symbols.iter().map(|symbol| async move {
+            crate::services::perps::coin_image(state, symbol).await.map(|image| (symbol.to_string(), image))
+        });
+        let images = futures_util::future::join_all(lookups).await.into_iter().flatten().collect();
         views.push(VenueAccountView {
             venue: account.venue,
             status: account.status,
             delegate: account.delegate_pubkey,
             equity_usd: live.as_ref().map(|a| a.equity_usd),
             available_usd: live.as_ref().and_then(|a| a.available_usd),
-            positions: live.map(|a| a.positions).unwrap_or_default(),
+            positions,
+            open_orders,
+            images,
         });
     }
     Ok(views)

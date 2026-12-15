@@ -5,8 +5,16 @@ const MAX_TOKEN_LEN: usize = 44;
 const MAX_PERP_SYMBOL_LEN: usize = 12;
 const MAX_LEVERAGE: u32 = 100;
 
-/// Spot: `s b <token> <sol>` buys with SOL, `s s <token> <qty>` sells token units.
-/// Perps: `p l|s <coin> <usd margin> <lev>x [pac|phx]` opens, `p c <coin> [pac|phx]` closes.
+/// Spot: `s b <token> <sol>` buys with SOL, `s s <token> <qty>|<n>%` sells token units or a
+/// share of the holding.
+/// Perps (each may end in `pac|phx`):
+/// - `p l|s <coin> <usd margin> <lev>x [lim<price>] [tp<price>] [sl<price>]` opens, at market or
+///   as a resting limit order, optionally with TP/SL on the position;
+/// - `p c <coin> [<n>%]` closes all or part of the position;
+/// - `p x <coin>` cancels resting orders;
+/// - `p t <coin> [tp<price>] [sl<price>]` sets TP/SL on the open position.
+///
+/// Options are prefixed words, not `@price`: X turns `@56` into a mention.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Intent {
     Spot(SpotIntent),
@@ -46,8 +54,31 @@ pub struct PerpIntent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PerpAction {
-    Open { side: PerpSide, margin_usd: Decimal, leverage: u32 },
-    Close,
+    Open {
+        side: PerpSide,
+        margin_usd: Decimal,
+        leverage: u32,
+        /// Resting limit price; `None` is a market order.
+        limit: Option<Decimal>,
+        exits: Exits,
+    },
+    /// Reduce-only market close of `percent` (0, 100] of the position.
+    Close { percent: Decimal },
+    Cancel,
+    SetExits(Exits),
+}
+
+/// TP/SL trigger prices on the whole position.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Exits {
+    pub take_profit: Option<Decimal>,
+    pub stop_loss: Option<Decimal>,
+}
+
+impl Exits {
+    pub fn is_empty(&self) -> bool {
+        self.take_profit.is_none() && self.stop_loss.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::Type)]
@@ -88,7 +119,14 @@ impl PerpVenue {
 pub struct SpotIntent {
     pub side: Side,
     pub token: TokenRef,
-    pub amount: Decimal,
+    pub amount: SpotAmount,
+}
+
+/// SOL to spend on a buy, token units to sell, or a share of the holding (sells only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpotAmount {
+    Units(Decimal),
+    Percent(Decimal),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +151,7 @@ pub enum ParseError {
     BadAmount,
     #[error("token must be a symbol or a mint address")]
     BadToken,
-    #[error("use: p l|s <coin> <usd margin> <leverage>x, or p c <coin>")]
+    #[error("use: p l|s <coin> <usd margin> <leverage>x [lim<price>] [tp<price>] [sl<price>], p c <coin> [<n>%], p x <coin>, or p t <coin> tp<price> sl<price>")]
     BadPerpSyntax,
     #[error("leverage must look like 3x (1x to 100x)")]
     BadLeverage,
@@ -123,6 +161,8 @@ pub enum ParseError {
     BadPredictSyntax,
     #[error("market code must be 4 characters, find it with the bettr extension")]
     BadMarketCode,
+    #[error("percent must be above 0% and at most 100%")]
+    BadPercent,
 }
 
 /// Leading @mentions (X adds them to replies) are skipped.
@@ -151,37 +191,86 @@ fn parse_spot(words: &[&str]) -> Result<SpotIntent, ParseError> {
         "s" => Side::Sell,
         _ => return Err(ParseError::BadSpotSyntax),
     };
-    Ok(SpotIntent {
-        side,
-        token: parse_token(token)?,
-        amount: parse_amount(amount)?,
-    })
+    let amount = match (side, amount.strip_suffix('%')) {
+        (Side::Sell, Some(percent)) => SpotAmount::Percent(parse_percent(percent)?),
+        (Side::Buy, Some(_)) => return Err(ParseError::BadAmount),
+        (_, None) => SpotAmount::Units(parse_amount(amount)?),
+    };
+    Ok(SpotIntent { side, token: parse_token(token)?, amount })
 }
 
 fn parse_perp(words: &[&str]) -> Result<PerpIntent, ParseError> {
-    let (action, rest) = match words {
-        [action, rest @ ..] => (action.to_ascii_lowercase(), rest),
-        [] => return Err(ParseError::BadPerpSyntax),
+    let [action, symbol, rest @ ..] = words else {
+        return Err(ParseError::BadPerpSyntax);
     };
-    let (action, symbol, venue) = match (action.as_str(), rest) {
-        ("c", [symbol, venue @ ..]) => (PerpAction::Close, symbol, venue),
-        ("l" | "s", [symbol, margin, leverage, venue @ ..]) => {
-            let side = if action == "l" { PerpSide::Long } else { PerpSide::Short };
+    let (action, options) = match (action.to_ascii_lowercase().as_str(), rest) {
+        ("c", [percent, options @ ..]) if percent.ends_with('%') => {
+            let percent = parse_percent(&percent[..percent.len() - 1])?;
+            (PerpAction::Close { percent }, Options::parse(options)?)
+        }
+        ("c", options) => (PerpAction::Close { percent: Decimal::ONE_HUNDRED }, Options::parse(options)?),
+        ("x", options) => (PerpAction::Cancel, Options::parse(options)?),
+        ("t", options) => {
+            let options = Options::parse(options)?;
+            if options.exits.is_empty() {
+                return Err(ParseError::BadPerpSyntax);
+            }
+            (PerpAction::SetExits(options.exits), Options { exits: Exits::default(), ..options })
+        }
+        (side @ ("l" | "s"), [margin, leverage, options @ ..]) => {
+            let options = Options::parse(options)?;
             let open = PerpAction::Open {
-                side,
+                side: if side == "l" { PerpSide::Long } else { PerpSide::Short },
                 margin_usd: parse_amount(margin.strip_prefix('$').unwrap_or(margin))?,
                 leverage: parse_leverage(leverage)?,
+                limit: options.limit,
+                exits: options.exits,
             };
-            (open, symbol, venue)
+            (open, Options { limit: None, exits: Exits::default(), ..options })
         }
         _ => return Err(ParseError::BadPerpSyntax),
     };
-    let venue = match venue {
-        [] => None,
-        [venue] => Some(parse_venue(venue)?),
-        _ => return Err(ParseError::BadPerpSyntax),
-    };
-    Ok(PerpIntent { action, symbol: parse_perp_symbol(symbol)?, venue })
+    if options.limit.is_some() || !options.exits.is_empty() {
+        return Err(ParseError::BadPerpSyntax);
+    }
+    Ok(PerpIntent { action, symbol: parse_perp_symbol(symbol)?, venue: options.venue })
+}
+
+/// The optional trailing words of a perp command, each given at most once.
+#[derive(Default)]
+struct Options {
+    limit: Option<Decimal>,
+    exits: Exits,
+    venue: Option<PerpVenue>,
+}
+
+impl Options {
+    fn parse(words: &[&str]) -> Result<Self, ParseError> {
+        let mut options = Self::default();
+        for word in words {
+            let lower = word.to_ascii_lowercase();
+            let slot = if let Some(price) = lower.strip_prefix("lim") {
+                set_once(&mut options.limit, parse_amount(price)?)
+            } else if let Some(price) = lower.strip_prefix("tp") {
+                set_once(&mut options.exits.take_profit, parse_amount(price)?)
+            } else if let Some(price) = lower.strip_prefix("sl") {
+                set_once(&mut options.exits.stop_loss, parse_amount(price)?)
+            } else if word.chars().all(|c| c.is_ascii_alphabetic()) {
+                set_once(&mut options.venue, parse_venue(word)?)
+            } else {
+                Err(ParseError::BadPerpSyntax)
+            };
+            slot?;
+        }
+        Ok(options)
+    }
+}
+
+fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<(), ParseError> {
+    match slot.replace(value) {
+        None => Ok(()),
+        Some(_) => Err(ParseError::BadPerpSyntax),
+    }
 }
 
 /// Canonical command text for `intent`; `parse(to_command(i)) == i`. Used to hand copy-trade
@@ -197,17 +286,24 @@ pub fn to_command(intent: &Intent) -> String {
                 TokenRef::Symbol(symbol) => symbol,
                 TokenRef::Mint(mint) => mint,
             };
-            format!("s {side} {token} {}", spot.amount.normalize())
+            let amount = match spot.amount {
+                SpotAmount::Units(units) => units.normalize().to_string(),
+                SpotAmount::Percent(percent) => format!("{}%", percent.normalize()),
+            };
+            format!("s {side} {token} {amount}")
         }
         Intent::Perp(perp) => {
+            let symbol = &perp.symbol;
             let action = match perp.action {
-                PerpAction::Open { side: PerpSide::Long, margin_usd, leverage } => {
-                    format!("l {} {} {leverage}x", perp.symbol, margin_usd.normalize())
+                PerpAction::Open { side, margin_usd, leverage, limit, exits } => {
+                    let side = if side == PerpSide::Long { "l" } else { "s" };
+                    let limit = limit.map(|p| format!(" lim{}", p.normalize())).unwrap_or_default();
+                    format!("{side} {symbol} {} {leverage}x{limit}{}", margin_usd.normalize(), exits_words(exits))
                 }
-                PerpAction::Open { side: PerpSide::Short, margin_usd, leverage } => {
-                    format!("s {} {} {leverage}x", perp.symbol, margin_usd.normalize())
-                }
-                PerpAction::Close => format!("c {}", perp.symbol),
+                PerpAction::Close { percent } if percent == Decimal::ONE_HUNDRED => format!("c {symbol}"),
+                PerpAction::Close { percent } => format!("c {symbol} {}%", percent.normalize()),
+                PerpAction::Cancel => format!("x {symbol}"),
+                PerpAction::SetExits(exits) => format!("t {symbol}{}", exits_words(exits)),
             };
             let venue = match perp.venue {
                 Some(PerpVenue::Phoenix) => " phx",
@@ -222,6 +318,12 @@ pub fn to_command(intent: &Intent) -> String {
             PredictAction::Close => format!("m c {}", bet.code),
         },
     }
+}
+
+fn exits_words(exits: Exits) -> String {
+    let tp = exits.take_profit.map(|p| format!(" tp{}", p.normalize())).unwrap_or_default();
+    let sl = exits.stop_loss.map(|p| format!(" sl{}", p.normalize())).unwrap_or_default();
+    format!("{tp}{sl}")
 }
 
 fn parse_predict(words: &[&str]) -> Result<PredictIntent, ParseError> {
@@ -287,6 +389,11 @@ fn parse_amount(raw: &str) -> Result<Decimal, ParseError> {
     Ok(amount)
 }
 
+fn parse_percent(raw: &str) -> Result<Decimal, ParseError> {
+    let percent = parse_amount(raw).map_err(|_| ParseError::BadPercent)?;
+    (percent <= Decimal::ONE_HUNDRED).then_some(percent).ok_or(ParseError::BadPercent)
+}
+
 fn is_mint_address(value: &str) -> bool {
     value.len() >= 32
         && bs58::decode(value)
@@ -304,7 +411,7 @@ mod tests {
         Intent::Spot(SpotIntent {
             side,
             token,
-            amount: Decimal::from_str(amount).unwrap(),
+            amount: SpotAmount::Units(Decimal::from_str(amount).unwrap()),
         })
     }
 
@@ -341,7 +448,13 @@ mod tests {
     }
 
     fn open(side: PerpSide, margin: &str, leverage: u32) -> PerpAction {
-        PerpAction::Open { side, margin_usd: Decimal::from_str(margin).unwrap(), leverage }
+        PerpAction::Open {
+            side,
+            margin_usd: Decimal::from_str(margin).unwrap(),
+            leverage,
+            limit: None,
+            exits: Exits::default(),
+        }
     }
 
     #[test]
@@ -354,20 +467,78 @@ mod tests {
             venue: Some(PerpVenue::Phoenix),
         };
         assert_eq!(parse("P S $btc $5.5 10X phx").unwrap(), Intent::Perp(short));
-        let close = PerpIntent { action: PerpAction::Close, symbol: "SOL".into(), venue: Some(PerpVenue::Pacifica) };
+        let close = PerpIntent { action: PerpAction::Close { percent: Decimal::ONE_HUNDRED }, symbol: "SOL".into(), venue: Some(PerpVenue::Pacifica) };
         assert_eq!(parse("p c sol pac").unwrap(), Intent::Perp(close));
     }
 
     #[test]
     fn rejects_malformed_perps() {
         assert_eq!(parse("p l SOL 20"), Err(ParseError::BadPerpSyntax));
-        assert_eq!(parse("p x SOL 20 3x"), Err(ParseError::BadPerpSyntax));
+        assert_eq!(parse("p z SOL 20 3x"), Err(ParseError::BadPerpSyntax));
         assert_eq!(parse("p l SOL 20 3"), Err(ParseError::BadLeverage));
         assert_eq!(parse("p l SOL 20 0x"), Err(ParseError::BadLeverage));
         assert_eq!(parse("p l SOL 20 101x"), Err(ParseError::BadLeverage));
         assert_eq!(parse("p l SOL 20 3x dex"), Err(ParseError::BadVenue));
         assert_eq!(parse("p l SOL -5 3x"), Err(ParseError::BadAmount));
         assert_eq!(parse("p c SO-L"), Err(ParseError::BadToken));
+    }
+
+    fn dec(v: &str) -> Decimal {
+        Decimal::from_str(v).unwrap()
+    }
+
+    fn perp(action: PerpAction) -> Intent {
+        Intent::Perp(PerpIntent { action, symbol: "SOL".into(), venue: None })
+    }
+
+    #[test]
+    fn parses_limit_opens_with_exits_in_any_order() {
+        let expected = PerpAction::Open {
+            side: PerpSide::Long,
+            margin_usd: dec("5"),
+            leverage: 3,
+            limit: Some(dec("56.2")),
+            exits: Exits { take_profit: Some(dec("60")), stop_loss: Some(dec("52")) },
+        };
+        assert_eq!(parse("p l SOL $5 3x lim56.2 tp60 sl52").unwrap(), perp(expected));
+        assert_eq!(parse("p l SOL 5 3x SL52 TP60 LIM56.2").unwrap(), perp(expected));
+        let with_venue = parse("p l SOL 5 3x tp60 phx").unwrap();
+        let Intent::Perp(PerpIntent { venue, action: PerpAction::Open { exits, limit, .. }, .. }) = with_venue else {
+            panic!()
+        };
+        assert_eq!((venue, limit, exits.take_profit, exits.stop_loss), (Some(PerpVenue::Phoenix), None, Some(dec("60")), None));
+    }
+
+    #[test]
+    fn parses_partial_close_cancel_and_exits_on_a_position() {
+        assert_eq!(parse("p c SOL 50%").unwrap(), perp(PerpAction::Close { percent: dec("50") }));
+        assert_eq!(parse("p c SOL").unwrap(), perp(PerpAction::Close { percent: Decimal::ONE_HUNDRED }));
+        assert_eq!(parse("p x SOL").unwrap(), perp(PerpAction::Cancel));
+        let exits = Exits { take_profit: None, stop_loss: Some(dec("50")) };
+        assert_eq!(parse("p t SOL sl50").unwrap(), perp(PerpAction::SetExits(exits)));
+    }
+
+    #[test]
+    fn rejects_bad_perp_options() {
+        assert_eq!(parse("p c SOL 0%"), Err(ParseError::BadPercent));
+        assert_eq!(parse("p c SOL 101%"), Err(ParseError::BadPercent));
+        assert_eq!(parse("p t SOL"), Err(ParseError::BadPerpSyntax));
+        assert_eq!(parse("p t SOL lim50"), Err(ParseError::BadPerpSyntax));
+        assert_eq!(parse("p l SOL 5 3x tp60 tp70"), Err(ParseError::BadPerpSyntax));
+        assert_eq!(parse("p l SOL 5 3x tp-1"), Err(ParseError::BadAmount));
+        assert_eq!(parse("p x SOL 50%"), Err(ParseError::BadPerpSyntax));
+    }
+
+    #[test]
+    fn parses_percentage_sells_only() {
+        let sell = Intent::Spot(SpotIntent {
+            side: Side::Sell,
+            token: TokenRef::Symbol("BONK".into()),
+            amount: SpotAmount::Percent(dec("25")),
+        });
+        assert_eq!(parse("s s BONK 25%").unwrap(), sell);
+        assert_eq!(parse("s b BONK 25%"), Err(ParseError::BadAmount));
+        assert_eq!(parse("s s BONK 150%"), Err(ParseError::BadPercent));
     }
 
     #[test]
@@ -412,6 +583,12 @@ mod tests {
             ("P C btc", "p c BTC"),
             ("m n o1li 5.50", "m n 0111 5.5"),
             ("m c K7Q2", "m c K7Q2"),
+            ("s s bonk 50.0%", "s s bonk 50%"),
+            ("p l sol 5 3x sl52 lim56.20 tp60", "p l SOL 5 3x lim56.2 tp60 sl52"),
+            ("p c sol 25%", "p c SOL 25%"),
+            ("p c sol 100%", "p c SOL"),
+            ("p x sol phx", "p x SOL phx"),
+            ("p t sol sl50 tp70", "p t SOL tp70 sl50"),
         ];
         for (input, canonical) in cases {
             let intent = parse(input).unwrap();

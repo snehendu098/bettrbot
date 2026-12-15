@@ -308,6 +308,16 @@ function RulesStep({ state }: { state: OnboardingState }) {
         onSaved={state.next}
         submitLabel={r.enabled ? "Save and continue" : "Save rules"}
       />
+      <a
+        href="https://www.coingecko.com/?utm_source=bettr&utm_medium=referral"
+        target="_blank"
+        rel="noreferrer"
+        className="mt-4 flex items-start gap-2 text-xs text-muted-foreground hover:text-foreground"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element -- official brand mark, unmodified */}
+        <img src="/brand/coingecko-mark.svg" alt="CoinGecko" className="mt-px size-4 shrink-0" />
+        Every buy is screened with CoinGecko data first: liquidity, holders, honeypot flags.
+      </a>
     </>
   );
 }

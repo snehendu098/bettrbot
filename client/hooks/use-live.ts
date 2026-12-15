@@ -20,6 +20,9 @@ let disconnect: (() => void) | null = null;
 
 const emit = (kind: LiveKind) => listeners.forEach((listener) => listener(kind));
 
+/** Refetch live views now, e.g. after a user-signed tx (the server sends no event for those). */
+export const refreshLive = (kinds: LiveKind[] = ALL_KINDS) => kinds.forEach(emit);
+
 /** Data lines of one SSE message ("data: {...}"), joined. */
 function messageData(message: string): string {
   return message

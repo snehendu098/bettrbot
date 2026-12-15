@@ -52,7 +52,9 @@ impl SolanaRpc {
             .await?;
         let value = &result["value"];
         if !value["err"].is_null() {
-            bail!("simulation failed: {}", value["err"]);
+            let logs: Vec<&str> = value["logs"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let tail = logs[logs.len().saturating_sub(4)..].join(" | ");
+            bail!("simulation failed: {} {tail}", value["err"]);
         }
         value["unitsConsumed"]
             .as_u64()
@@ -132,6 +134,11 @@ impl SolanaRpc {
             tokio::time::sleep(CONFIRM_POLL).await;
         }
         Ok(Confirmation::Unknown)
+    }
+
+    /// Sends a raw JSON-RPC body (single or batch) and returns the raw response.
+    pub async fn forward(&self, body: &Value) -> Result<Value> {
+        Ok(self.http.post(&self.url).json(body).send().await?.json().await?)
     }
 
     async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {

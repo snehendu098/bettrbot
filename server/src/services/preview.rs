@@ -1,4 +1,5 @@
-//! What the bot would reply to a command, without trading: the extension's live preview.
+//! Commands from the extension and the web app, through the bot's own pipeline: `preview` shows
+//! what the bot would reply without trading; `execute` trades (behind the app's confirm step).
 
 use serde::Serialize;
 use uuid::Uuid;
@@ -37,40 +38,66 @@ pub struct Preview {
     pub product: Option<Product>,
     /// Exactly what the bot would reply.
     pub reply: String,
+    /// CoinGecko's safety checks on the token, spot only.
+    pub coingecko: Option<crate::services::spot::safety::Checks>,
 }
 
 /// Runs the real trade pipeline with `dry_run`, so the preview can't drift from the bot.
 pub async fn preview(state: &AppState, user_id: Uuid, text: &str) -> Preview {
+    run(state, user_id, text, true).await
+}
+
+/// Trades `text` for the user, exactly as a tweet would (same rules, caps and checks).
+pub async fn execute(state: &AppState, user_id: Uuid, text: &str) -> Preview {
+    run(state, user_id, text, false).await
+}
+
+async fn run(state: &AppState, user_id: Uuid, text: &str, dry_run: bool) -> Preview {
     let intent = match intent::parse(text) {
         Ok(intent) => intent,
         Err(error) => {
-            return Preview { status: Status::Invalid, product: None, reply: replies::invalid_command(&error) };
+            return Preview {
+                status: Status::Invalid,
+                product: None,
+                reply: replies::invalid_command(&error),
+                coingecko: None,
+            };
         }
     };
+    let mut coingecko = None;
     let (status, product, reply) = match intent {
         Intent::Spot(intent) => {
-            let request = SpotRequest { user_id, post_id: None, intent, dry_run: true };
-            match spot::execute(state, &request).await {
+            // Alongside the pipeline, so the safety card adds no latency. Previews only.
+            let checks = async {
+                match dry_run {
+                    true => spot::coingecko_checks(state, user_id, &intent.token).await,
+                    false => None,
+                }
+            };
+            let request = SpotRequest { user_id, post_id: None, intent: intent.clone(), dry_run };
+            let (result, checks) = tokio::join!(spot::execute(state, &request), checks);
+            coingecko = checks;
+            match result {
                 Ok(receipt) => (Status::Ok, Product::Spot, replies::receipt(&receipt)),
                 Err(error) => (spot_status(&error), Product::Spot, replies::spot_error(&error)),
             }
         }
         Intent::Perp(intent) => {
-            let request = PerpRequest { user_id, post_id: None, intent, dry_run: true };
+            let request = PerpRequest { user_id, post_id: None, intent, dry_run };
             match perps::execute(state, &request).await {
                 Ok(receipt) => (Status::Ok, Product::Perp, replies::perp_receipt(&receipt)),
                 Err(error) => (perp_status(&error), Product::Perp, replies::perp_error(&error)),
             }
         }
         Intent::Predict(intent) => {
-            let request = PredictRequest { user_id, post_id: None, intent, dry_run: true };
+            let request = PredictRequest { user_id, post_id: None, intent, dry_run };
             match predict::execute(state, &request).await {
                 Ok(receipt) => (Status::Ok, Product::Prediction, replies::predict_receipt(&receipt)),
                 Err(error) => (predict_status(&error), Product::Prediction, replies::predict_error(&error)),
             }
         }
     };
-    Preview { status, product: Some(product), reply }
+    Preview { status, product: Some(product), reply, coingecko }
 }
 
 fn spot_status(error: &SpotError) -> Status {

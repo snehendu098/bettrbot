@@ -16,7 +16,7 @@ use crate::clients::solana_rpc::Confirmation;
 use crate::repo::rules::TradingRules;
 use crate::repo::trades::{self, NewTrade, TradeSide, TradeStatus};
 use crate::repo::wallets::{self, Wallet};
-use crate::services::intent::{Side, SpotIntent, TokenRef};
+use crate::services::intent::{Side, SpotAmount, SpotIntent, TokenRef};
 use crate::services::rules::sol_to_lamports;
 use crate::services::fees;
 use crate::state::AppState;
@@ -126,7 +126,11 @@ pub async fn quote(
         });
     }
 
-    let amount = input_amount(intent, market.info.decimals).ok_or(SpotError::BadAmount)?;
+    let amount = match intent.amount {
+        SpotAmount::Units(units) => input_amount(intent.side, units, market.info.decimals),
+        SpotAmount::Percent(percent) => share_of(state.rpc.token_balance(taker, &mint).await?, percent),
+    }
+    .ok_or(SpotError::BadAmount)?;
     let (input_mint, output_mint) = match intent.side {
         Side::Buy => (WSOL_MINT, mint.as_str()),
         Side::Sell => (mint.as_str(), WSOL_MINT),
@@ -280,12 +284,28 @@ async fn resolve_mint(state: &AppState, token: &TokenRef) -> Result<String, Spot
     }
 }
 
+/// CoinGecko's safety picture of the token the user typed, under their preset (Balanced if unset).
+/// Best-effort: `None` when the token can't be resolved or loaded.
+pub async fn coingecko_checks(state: &AppState, user_id: Uuid, token: &TokenRef) -> Option<safety::Checks> {
+    let preset = crate::repo::rules::get(&state.db, user_id)
+        .await
+        .ok()
+        .flatten()
+        .map_or(Preset::Balanced, |rules| rules.preset);
+    let mint = resolve_mint(state, token).await.ok()?;
+    let market = load_market(state, &mint, preset).await.ok()?;
+    let price = market.token_usd.to_f64();
+    Some(safety::checks(&market.info, market.pool.as_ref(), price, &market.verdict, chrono::Utc::now()))
+}
+
 async fn load_market(state: &AppState, mint: &str, preset: Preset) -> Result<Market, SpotError> {
     let cg = &state.coingecko;
-    let info = cg
+    let mut info = cg
         .token_info(mint)
         .await
         .map_err(|_| SpotError::TokenNotFound(mint.to_owned()))?;
+    // Replies add their own `$`; some onchain symbols already carry one ($WIF).
+    info.symbol = info.symbol.trim_start_matches('$').to_owned();
     let (pools, sol_usd, token_usd) = tokio::try_join!(
         cg.token_pools(mint),
         cg.sol_price_usd(),
@@ -356,28 +376,44 @@ pub async fn build_transaction(
         treasury,
         lamports: quote.fee_lamports,
     };
-    let build = &quote.route.build;
+    compile_simulated(state, &quote.route.build, &taker, &fee).await
+}
 
-    let draft = tx::compile(build, &taker, &fee, Some(SIMULATION_UNIT_LIMIT))?;
+/// Simulates once to size the compute budget, then compiles the final unsigned transaction.
+pub async fn compile_simulated(
+    state: &AppState,
+    build: &crate::clients::jupiter::Build,
+    taker: &Address,
+    fee: &tx::Fee,
+) -> Result<String, SpotError> {
+    let draft = tx::compile(build, taker, fee, Some(SIMULATION_UNIT_LIMIT))?;
     let units = state
         .rpc
         .simulate_units(&draft)
         .await
         .map_err(|e| SpotError::WouldFail(format!("{e:#}")))?;
     let limit = (units * UNIT_HEADROOM_PERCENT / 100).min(u64::from(SIMULATION_UNIT_LIMIT)) as u32;
-    Ok(tx::compile(build, &taker, &fee, Some(limit))?)
+    Ok(tx::compile(build, taker, fee, Some(limit))?)
 }
 
-fn input_amount(intent: &SpotIntent, decimals: u8) -> Option<u64> {
-    match intent.side {
-        Side::Buy => sol_to_lamports(intent.amount),
-        Side::Sell => intent
-            .amount
+/// Raw input units: lamports to spend on a buy, token base units to sell.
+fn input_amount(side: Side, units: Decimal, decimals: u8) -> Option<u64> {
+    match side {
+        Side::Buy => sol_to_lamports(units),
+        Side::Sell => units
             .checked_mul(Decimal::from(10u64.checked_pow(decimals.into())?))?
             .trunc()
             .to_u64(),
     }
     .filter(|amount| *amount > 0)
+}
+
+/// `percent` of `held` raw units, rounded down; `None` when that is nothing.
+fn share_of(held: u64, percent: Decimal) -> Option<u64> {
+    (Decimal::from(held) * percent / Decimal::ONE_HUNDRED)
+        .trunc()
+        .to_u64()
+        .filter(|amount| *amount > 0)
 }
 
 fn new_trade<'a>(request: &SpotRequest, quote: &'a Quote) -> NewTrade<'a> {
@@ -417,16 +453,17 @@ mod tests {
 
     #[test]
     fn converts_amounts_by_side() {
-        let intent = |side, amount: &str| SpotIntent {
-            side,
-            token: TokenRef::Symbol("X".into()),
-            amount: Decimal::from_str(amount).unwrap(),
-        };
-        assert_eq!(
-            input_amount(&intent(Side::Buy, "0.01"), 5),
-            Some(10_000_000)
-        );
-        assert_eq!(input_amount(&intent(Side::Sell, "1.5"), 6), Some(1_500_000));
-        assert_eq!(input_amount(&intent(Side::Sell, "0.0000001"), 6), None);
+        let units = |v: &str| Decimal::from_str(v).unwrap();
+        assert_eq!(input_amount(Side::Buy, units("0.01"), 5), Some(10_000_000));
+        assert_eq!(input_amount(Side::Sell, units("1.5"), 6), Some(1_500_000));
+        assert_eq!(input_amount(Side::Sell, units("0.0000001"), 6), None);
+    }
+
+    #[test]
+    fn shares_round_down_and_never_sell_nothing() {
+        assert_eq!(share_of(1_000_001, Decimal::from(50)), Some(500_000));
+        assert_eq!(share_of(1_000_001, Decimal::ONE_HUNDRED), Some(1_000_001));
+        assert_eq!(share_of(1, Decimal::from(50)), None);
+        assert_eq!(share_of(0, Decimal::ONE_HUNDRED), None);
     }
 }

@@ -807,6 +807,24 @@ pub fn delegated_market_ix(mut ix: Instruction, delegate: SPubkey) -> Instructio
     ix
 }
 
+/// `ix` as sent by `owner`'s position authority `delegate`, with `payer` paying any rent.
+/// Market orders have their own delegated entrypoint. Elsewhere the owner's signer slots are
+/// re-signed: a writable one is a rent payer (`payer`), a readonly one the authority (`delegate`).
+pub fn as_position_authority(
+    mut ix: Instruction,
+    owner: &SPubkey,
+    delegate: SPubkey,
+    payer: SPubkey,
+) -> Instruction {
+    if ix.data.starts_with(&PhoenixInstruction::PlaceMarketOrder.discriminant()) {
+        return delegated_market_ix(ix, delegate);
+    }
+    for meta in ix.accounts.iter_mut().filter(|m| m.is_signer && m.pubkey == *owner) {
+        meta.pubkey = if meta.is_writable { payer } else { delegate };
+    }
+    ix
+}
+
 /// True if `tx` (getTransaction json) succeeded and ran our `DelegateTrader` for `authority`.
 pub fn tx_delegates(tx: &Value, authority: &SPubkey, delegate: &SPubkey) -> bool {
     let keys = tx_account_keys(tx);
@@ -905,9 +923,10 @@ pub fn with_budget(cu: u32, micro_lamports: u64, ixs: &[Instruction]) -> Vec<Ins
     v
 }
 
-/// Simulated units ×1.2, capped at 1.4M.
+/// Simulated units ×1.5 + 50k, capped at 1.4M. Market orders match against a book that moves
+/// between simulation and landing: ×1.2 ran out on-chain (sim ~119k, landed needed >143k).
 pub fn cu_limit(units: u64) -> u32 {
-    ((units as f64 * 1.2).ceil() as u64).clamp(10_000, MAX_CU as u64) as u32
+    ((units as f64 * 1.5).ceil() as u64 + 50_000).clamp(10_000, MAX_CU as u64) as u32
 }
 
 pub fn writable_accounts(ixs: &[Instruction]) -> Vec<String> {
@@ -2081,7 +2100,7 @@ pub(crate) mod tests {
             None,
         )
         .unwrap();
-        let ixs = with_budget(cu_limit(250_000), 5_000, std::slice::from_ref(&p.ix));
+        let ixs = with_budget(300_000, 5_000, std::slice::from_ref(&p.ix));
         let m = compile(&auth, &ixs, Hash::new_from_array([9; 32])).unwrap();
         let (wire_bytes, sig) = sign_message(&m, &s, SignPurpose::Trade).await.unwrap();
         let tx: solana_transaction::versioned::VersionedTransaction =
@@ -2300,7 +2319,8 @@ pub(crate) mod tests {
         assert_eq!(clamp_fee(10, 500), 500);
         assert_eq!(clamp_fee(9_000, 500), 500);
         assert_eq!(clamp_fee(9_000, 0), 0);
-        assert_eq!(cu_limit(389_505), 467_406);
+        assert_eq!(cu_limit(389_505), 634_258);
+        assert!(cu_limit(119_465) > 143_358, "the limit that ran out on-chain");
         assert_eq!(cu_limit(5_000_000), MAX_CU);
     }
 
@@ -2466,6 +2486,51 @@ pub(crate) mod tests {
         assert_eq!(d.accounts[3], AccountMeta::new_readonly(delegate, true));
         assert_eq!(d.accounts[4], AccountMeta::new(delegate, false));
         assert_eq!(d.accounts[5..], accounts[4..]);
+    }
+
+    #[test]
+    fn as_position_authority_moves_owner_signer_to_delegate() {
+        let owner = SPubkey::new_unique();
+        let delegate = SPubkey::new_unique();
+        let other = AccountMeta::new(SPubkey::new_unique(), false);
+        let data = PhoenixInstruction::PlaceLimitOrder.discriminant().to_vec();
+        let payer = SPubkey::new_unique();
+        let ix = Instruction {
+            program_id: *PHOENIX_PROGRAM_ID,
+            accounts: vec![
+                other.clone(),
+                AccountMeta::new_readonly(owner, true),
+                AccountMeta::new(owner, false),
+                AccountMeta::new(owner, true),
+            ],
+            data: data.clone(),
+        };
+
+        let d = as_position_authority(ix, &owner, delegate, payer);
+
+        assert_eq!(d.data, data);
+        assert_eq!(d.accounts[0], other);
+        assert_eq!(d.accounts[1], AccountMeta::new_readonly(delegate, true), "authority slot");
+        assert_eq!(d.accounts[2], AccountMeta::new(owner, false), "non-signer owner slots stay");
+        assert_eq!(d.accounts[3], AccountMeta::new(payer, true), "rent payer slot");
+    }
+
+    #[test]
+    fn as_position_authority_routes_market_orders_through_delegated_entrypoint() {
+        let owner = SPubkey::new_unique();
+        let delegate = SPubkey::new_unique();
+        let accounts = (0..9)
+            .map(|i| match i {
+                3 => AccountMeta::new_readonly(owner, true),
+                _ => AccountMeta::new(SPubkey::new_unique(), false),
+            })
+            .collect::<Vec<_>>();
+        let data = PhoenixInstruction::PlaceMarketOrder.discriminant().to_vec();
+        let ix = Instruction { program_id: *PHOENIX_PROGRAM_ID, accounts, data };
+
+        let d = as_position_authority(ix, &owner, delegate, SPubkey::new_unique());
+
+        assert_eq!(d.data[..8], PhoenixInstruction::PlaceMarketOrderDelegated.discriminant());
     }
 
     #[test]

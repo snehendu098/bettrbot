@@ -113,6 +113,50 @@ pub fn evaluate(
     }
 }
 
+/// What CoinGecko/GeckoTerminal said about a token, for the preview's safety card.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Checks {
+    pub passed: bool,
+    pub reasons: Vec<String>,
+    pub liquidity_usd: Option<f64>,
+    pub pool_age_days: Option<f64>,
+    pub top10_percent: Option<f64>,
+    pub gt_score: Option<f64>,
+    /// `None` when CoinGecko doesn't know.
+    pub honeypot: Option<bool>,
+    pub mint_authority: Option<bool>,
+    pub freeze_authority: Option<bool>,
+    pub coingecko_price_usd: Option<f64>,
+}
+
+pub fn checks(
+    info: &TokenInfo,
+    pool: Option<&Pool>,
+    price_usd: Option<f64>,
+    verdict: &Verdict,
+    now: DateTime<Utc>,
+) -> Checks {
+    let flag = |v: &Option<String>| match v.as_deref() {
+        Some("yes") => Some(true),
+        Some("no") => Some(false),
+        _ => None,
+    };
+    Checks {
+        passed: verdict.reasons.is_empty(),
+        reasons: verdict.reasons.clone(),
+        liquidity_usd: pool.and_then(|p| p.reserve_usd.to_f64()),
+        pool_age_days: pool
+            .and_then(|p| p.created_at)
+            .map(|created| ((now - created).num_hours() as f64 / 24.0 * 10.0).round() / 10.0),
+        top10_percent: top10_percent(info),
+        gt_score: info.gt_score.map(|s| s.round()),
+        honeypot: flag(&info.is_honeypot),
+        mint_authority: flag(&info.mint_authority),
+        freeze_authority: flag(&info.freeze_authority),
+        coingecko_price_usd: price_usd,
+    }
+}
+
 fn findings(
     info: &TokenInfo,
     pool: Option<&Pool>,
@@ -195,6 +239,25 @@ mod tests {
             }),
             launchpad_details: None,
         }
+    }
+
+    #[test]
+    fn checks_show_what_coingecko_saw() {
+        let now = Utc::now();
+        let info = info("62.5", "yes", 31.0);
+        let pool = pool(150_000, 72, now);
+        let verdict = evaluate(&info, Some(&pool), Preset::Balanced, now);
+        let c = checks(&info, Some(&pool), Some(0.0021), &verdict, now);
+        assert_eq!(c.liquidity_usd, Some(150_000.0));
+        assert_eq!(c.pool_age_days, Some(3.0));
+        assert_eq!(c.top10_percent, Some(62.5));
+        assert_eq!(c.gt_score, Some(31.0));
+        assert_eq!((c.honeypot, c.mint_authority, c.freeze_authority), (None, Some(true), Some(false)));
+        assert_eq!(c.coingecko_price_usd, Some(0.0021));
+        assert!(!c.passed);
+        assert_eq!(c.reasons, verdict.reasons);
+        let none = checks(&info, None, None, &verdict, now);
+        assert_eq!((none.liquidity_usd, none.pool_age_days), (None, None));
     }
 
     fn pool(reserve_usd: i64, age_hours: i64, now: DateTime<Utc>) -> Pool {
