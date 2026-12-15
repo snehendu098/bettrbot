@@ -115,6 +115,7 @@ pub async fn record_mention(state: &AppState, tweet: Tweet) -> AppResult<()> {
         user_id,
         text: &text,
         tweeted_at: parse_timestamp(tweet.created_at.as_deref()),
+        parent_tweet_id: tweet.replied_to(),
     };
     let Some(post_id) = posts::insert(&state.db, &new_post).await? else {
         return Ok(());

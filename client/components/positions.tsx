@@ -12,19 +12,21 @@ import { baseSymbol, PerpSheet, type PerpSheetTarget } from "@/components/perp-s
 import { TokenSheet, type TokenSheetTarget } from "@/components/token-sheet";
 import { WalletSheet } from "@/components/wallet-sheet";
 import { FollowingTable } from "@/components/following-table";
+import { OrdersTable } from "@/components/orders-table";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Name, rowProps, Table } from "@/components/ui/table";
 import { Cmd, Empty, ErrorState, MoreButton, SkeletonRows } from "@/components/ui/states";
 import { useHoldings, usePerpAccounts } from "@/hooks/use-data";
+import { useApi } from "@/hooks/use-api";
 import { useFollows } from "@/hooks/use-follows";
-import { type Holding, type PerpAccount, USDC_MINT } from "@/lib/api";
+import { api, type Holding, type PerpAccount, USDC_MINT } from "@/lib/api";
 import { BOT_USERNAME } from "@/lib/config";
 import { signedUsd, usd } from "@/lib/format";
 import { rowIn } from "@/lib/motion";
 import { VENUES, venueOf } from "@/lib/venues";
 
-type Tab = "spot" | "perps" | "following";
+type Tab = "spot" | "perps" | "following" | "orders";
 
 // null = venue unreadable right now; never show it as $0.
 const orUnavailable = (n: number | null) => (n === null ? "unavailable" : usd(n));
@@ -255,16 +257,19 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
   const [perpSheet, setPerpSheet] = useState<PerpSheetTarget | null>(null);
   const [intent, setIntent] = useState<TradeIntent | null>(null);
   const [wallet, setWallet] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<Record<Tab, boolean>>({ spot: false, perps: false, following: false });
+  const [expanded, setExpanded] = useState<Record<Tab, boolean>>({ spot: false, perps: false, following: false, orders: false });
   const limit = expanded[tab] ? undefined : ROW_LIMIT;
   const holdings = useHoldings();
   const perps = usePerpAccounts();
   const follows = useFollows();
+  // Waiting orders aren't pushed live: fetched with the page and after each cancel.
+  const orders = useApi("orders", api.orders);
 
   const counts: Record<Tab, number | undefined> = {
     spot: holdings.data && spotCount(holdings.data.tokens, venueUsdc(perps.data ?? [])),
     perps: perps.data?.reduce((n, a) => n + a.positions.length, 0),
     following: follows.data?.length,
+    orders: orders.data && orders.data.orders.length + orders.data.dca.length,
   };
   const label = (t: Tab, name: string) => (
     <>
@@ -280,12 +285,18 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
     undefined;
   const openPerp = (t: PerpSheetTarget) => setPerpSheet({ ...t, image: perpLogo(t.venue, t.symbol) });
 
-  const q = { spot: holdings, perps, following: follows }[tab];
+  const q = { spot: holdings, perps, following: follows, orders }[tab];
   const body = () => {
     if (q.loading) return <SkeletonRows />;
-    if (q.error) return <ErrorState what={{ spot: "balances", perps: "perps", following: "followed wallets" }[tab]} onRetry={q.retry} />;
+    if (q.error) return <ErrorState what={{ spot: "balances", perps: "perps", following: "followed wallets", orders: "orders" }[tab]} onRetry={q.retry} />;
     if (tab === "spot") return <SpotTable tokens={holdings.data!.tokens} venues={venueUsdc(perps.data ?? [])} onOpen={setSheet} limit={limit} />;
     if (tab === "perps") return <PerpsTable accounts={perps.data!} onSetupPhoenix={onSetupPhoenix} onOpen={openPerp} logo={perpLogo} limit={limit} />;
+    if (tab === "orders")
+      return counts.orders ? (
+        <OrdersTable data={orders.data!} limit={limit} onChanged={orders.retry} />
+      ) : (
+        <Empty title="No waiting orders" hint={<>Limit, market-cap, TP/SL and DCA orders you place with <Cmd>@{BOT_USERNAME}</Cmd> show here.</>} />
+      );
     if (!follows.data!.length)
       return (
         <Empty
@@ -326,6 +337,7 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
             { value: "spot", label: label("spot", "Spot") },
             { value: "perps", label: label("perps", "Perps") },
             { value: "following", label: label("following", "Following") },
+            { value: "orders", label: label("orders", "Orders") },
           ]}
         />
       </div>

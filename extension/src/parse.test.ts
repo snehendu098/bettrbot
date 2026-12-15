@@ -46,9 +46,85 @@ test("isComplete matches full command shapes only", () => {
 });
 
 test("parseCommand reads values", () => {
-  expect(parseCommand("@bettrbot0 s b $BONK 0.1")).toEqual({ kind: "spot", verb: "b", subject: "BONK", amount: 0.1 });
+  expect(parseCommand("@bettrbot0 s b $BONK 0.1")).toEqual({ kind: "spot", verb: "b", subject: "BONK", amount: { unit: "sol", value: 0.1 }, waits: false });
+  expect(parseCommand("@bettrbot0 s b BONK $10 lim0.00002")).toMatchObject({ amount: { unit: "usd", value: 10 }, waits: true });
+  expect(parseCommand("@bettrbot0 s s BONK all")).toMatchObject({ amount: { unit: "pct", value: 100 } });
+  expect(parseCommand("@bettrbot0 d b BONK 1 4 1h")).toEqual({ kind: "dca", subject: "BONK", sol: 1, buys: 4, every: 3600 });
   expect(parseCommand("@bettrbot0 p s btc $25 3x phx")).toEqual({ kind: "perp", side: "s", coin: "BTC", margin: 25, lev: 3 });
   expect(amountOf("$12.5")).toBe(12.5);
   expect(amountOf("0")).toBeNull();
   expect(amountOf("abc")).toBeNull();
+});
+
+test("new grammar: accepted, as the server's to_command prints it", () => {
+  for (const ok of [
+    "s b BONK $10",
+    "s s BONK all",
+    "s s BONK 50%",
+    "s s BONK 1000 slip2%",
+    "s b BONK 0.1 slip2% lim0.00002 tp0.00004 sl0.00001",
+    "s b BONK 0.1 mc1m",
+    "s b BONK 0.1 mc2.5b tp0.00004",
+    "s x BONK",
+    "s b this 0.1",
+    "p l SOL 10 5x tp+20% sl-10%",
+    "p s BTC 10 3x lim90000 ts3% phx",
+    "p l SOL 10 5x tp20% sl52",
+    "p t SOL tp+20%",
+    "p c SOL 50%",
+    "p x SOL pac",
+    "d b BONK 1 4 1h",
+    "d b this 0.5 48 7d",
+    "d x BONK",
+    "bal",
+    "pos",
+    "pnl",
+    "orders",
+    "help",
+    "copy",
+    "copy 0.5x",
+    "copy $5",
+  ])
+    expect([ok, isComplete(`@bettrbot0 ${ok}`)]).toEqual([ok, true]);
+});
+
+test("new grammar: rejected like the server", () => {
+  for (const bad of [
+    "s s BONK $10", // $ only on buys
+    "s b BONK 10%",
+    "s s BONK 10 lim1", // waits/exits are buys only
+    "s b BONK 0.1 lim1 mc1m", // lim and mc can't be combined
+    "s b BONK 0.1 tp1 tp2",
+    "s b BONK 0.1 slip60%",
+    "s b BONK 0.1 foo",
+    "s x BONK 1",
+    "p l SOL 10 5x ts50%", // trail < 50%
+    "p l SOL 10 5x tp100%",
+    "p t SOL", // needs an exit
+    "p t SOL lim50",
+    "p c SOL lim50",
+    "d b BONK 1 1 1h", // 2–48 buys
+    "d b BONK 1 49 1h",
+    "d b BONK 1 4 4m", // 5m–7d
+    "d b BONK 1 4 8d",
+    "d b BONK 1 4",
+    "copy 11x",
+    "copy 0.05x",
+    "copy 2",
+    "bal now",
+  ])
+    expect([bad, isComplete(`@bettrbot0 ${bad}`)]).toEqual([bad, false]);
+});
+
+test("context for the new commands", () => {
+  expect(ctx("@bettrbot0 d")).toMatchObject({ kind: "template", q: "d" });
+  expect(ctx("@bettrbot0 co")).toMatchObject({ kind: "template", q: "co" });
+  expect(ctx("@bettrbot0 s x bo")).toMatchObject({ kind: "token", q: "bo" });
+  expect(ctx("@bettrbot0 d b BONK ")).toMatchObject({ kind: "hint", text: "Total SOL to spend, e.g. 1" });
+  expect(ctx("@bettrbot0 d b BONK 1 4 ")).toMatchObject({ kind: "hint" });
+  expect(ctx("@bettrbot0 s b BONK $1")).toMatchObject({ kind: "amount", slot: "buy", q: "$1" });
+  expect(ctx("@bettrbot0 s b BONK 0.1 ")).toMatchObject({ kind: "hint" });
+  expect(ctx("@bettrbot0 p l SOL 10 5x ")).toMatchObject({ kind: "hint" });
+  expect(ctx("@bettrbot0 p t so")).toMatchObject({ kind: "perp", q: "SO" });
+  expect(ctx("@bettrbot0 copy ")).toMatchObject({ kind: "hint" });
 });

@@ -77,8 +77,30 @@ async fn run(state: &AppState, user_id: Uuid, text: &str, dry_run: bool) -> Prev
             coingecko = checks;
             match result {
                 Ok(receipt) => (Status::Ok, Product::Spot, replies::receipt(&receipt)),
+                Err(SpotError::DryRun(preview)) if intent.options.waits() => {
+                    let wait = match (intent.options.limit, intent.options.market_cap) {
+                        (Some(price), _) => format!("price ≤${}", price.normalize()),
+                        (_, cap) => format!("market cap ≥${}", cap.unwrap_or_default().normalize()),
+                    };
+                    (Status::Ok, Product::Spot, format!("Would wait until {wait} (up to 7d), then {}.", preview.trim_start_matches("would ")))
+                }
                 Err(error) => (spot_status(&error), Product::Spot, replies::spot_error(&error)),
             }
+        }
+        Intent::Account(query) => {
+            return match crate::services::account_replies::reply(state, user_id, query).await {
+                Ok(reply) => Preview { status: Status::Ok, product: None, reply, coingecko: None },
+                Err(error) => Preview { status: Status::NotSetUp, product: None, reply: format!("{error}"), coingecko: None },
+            };
+        }
+        // Need the X thread (copy, this) or run on a schedule: only from a tweet.
+        Intent::SpotCancel(_) | Intent::Dca(_) | Intent::Copy(_) => {
+            let reply = match dry_run {
+                true => format!("Tweet this to run it: {}.", intent::to_command(&intent)),
+                false => "Tweet this command; the app runs spot and perp trades only.".into(),
+            };
+            let status = if dry_run { Status::Ok } else { Status::Invalid };
+            return Preview { status, product: Some(Product::Spot), reply, coingecko: None };
         }
         Intent::Perp(intent) => {
             let request = PerpRequest { user_id, post_id: None, intent, dry_run };

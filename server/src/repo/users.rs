@@ -63,3 +63,10 @@ pub async fn all(db: impl PgExecutor<'_>) -> sqlx::Result<Vec<User>> {
         .fetch_all(db)
         .await
 }
+
+pub async fn find(db: impl PgExecutor<'_>, id: Uuid) -> sqlx::Result<Option<User>> {
+    sqlx::query_as("SELECT id, privy_did, x_user_id, x_username FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}

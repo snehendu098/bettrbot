@@ -267,6 +267,53 @@ export class ApiError extends Error {
 
 export type GetToken = () => Promise<string | null>;
 
+/** A bot order waiting for its trigger (spot limit / market-cap buys, spot TP/SL sells, perp trailing stops). */
+export type Order = {
+  id: string;
+  kind: "limit_buy" | "mcap_buy" | "take_profit" | "stop_loss" | "trailing_stop";
+  symbol: string;
+  asset: string;
+  /** Perp trailing stops only. */
+  venue: string | null;
+  side: string | null;
+  /** SOL for buys, token units for TP/SL/trailing. */
+  amount: number | null;
+  /** USD price (limit/TP/SL), USD market cap (mcap_buy) or trail percent (trailing_stop). */
+  trigger: number;
+  peak: number | null;
+  /** On a waiting buy: the exits it sets once filled. */
+  take_profit: number | null;
+  stop_loss: number | null;
+  status: string;
+  expires_at: string | null;
+  created_at: string;
+};
+
+export type DcaPlan = {
+  id: string;
+  symbol: string;
+  mint: string;
+  sol_per_buy: number;
+  buys_total: number;
+  buys_done: number;
+  interval_secs: number;
+  next_at: string | null;
+  /** active, or running while a buy is in flight. */
+  status: string;
+  created_at: string;
+};
+
+export type Orders = { orders: Order[]; dca: DcaPlan[] };
+
+type Wire<T, K extends keyof T> = Omit<T, K> & { [P in K]: string | number | null };
+type OrderWire = Wire<Order, "amount" | "trigger" | "peak" | "take_profit" | "stop_loss">;
+type DcaWire = Wire<DcaPlan, "sol_per_buy">;
+/** Decimals arrive as JSON strings. */
+const dec = (v: string | number | null) => (v === null || v === "" ? null : Number(v));
+
+/** The id the bot's replies show: first 4 hex chars, uppercased (e.g. 3F2A). */
+export const shortId = (id: string) => id.replace(/[^0-9a-f]/gi, "").slice(0, 4).toUpperCase();
+
 export async function apiRequest<T>(getToken: GetToken, path: string, init?: RequestInit): Promise<T> {
   const token = await getToken();
   if (!token) throw new ApiError(401, "unauthorized", "not logged in");
@@ -345,6 +392,15 @@ export const api = {
   unfollow: (t: GetToken, address: string) => apiRequest<unknown>(t, `/follows/${encodeURIComponent(address)}`, { method: "DELETE" }),
   topTraders: (t: GetToken, mint: string) => apiRequest<TopTrader[]>(t, `/tokens/${encodeURIComponent(mint)}/top-traders`),
   walletTrades: (t: GetToken, address: string) => apiRequest<WalletTrade[]>(t, `/wallets/${encodeURIComponent(address)}/trades`),
+  orders: async (t: GetToken): Promise<Orders> => {
+    const r = await apiRequest<{ orders: OrderWire[]; dca: DcaWire[] }>(t, "/orders");
+    return {
+      orders: r.orders.map((o) => ({ ...o, amount: dec(o.amount), trigger: dec(o.trigger) ?? 0, peak: dec(o.peak), take_profit: dec(o.take_profit), stop_loss: dec(o.stop_loss) })),
+      dca: r.dca.map((d) => ({ ...d, sol_per_buy: dec(d.sol_per_buy) ?? 0 })),
+    };
+  },
+  cancelOrder: (t: GetToken, id: string) => apiRequest<unknown>(t, `/orders/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  stopDca: (t: GetToken, id: string) => apiRequest<unknown>(t, `/dca/${encodeURIComponent(id)}`, { method: "DELETE" }),
   walletPnl: (t: GetToken, address: string) => apiRequest<WalletPnl>(t, `/wallets/${encodeURIComponent(address)}/pnl`),
   perpStats: (t: GetToken, venue: PerpVenue, symbol: string) =>
     apiRequest<PerpStats>(t, `/perps/${venue}/stats?symbol=${encodeURIComponent(symbol)}`),

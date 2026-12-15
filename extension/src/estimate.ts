@@ -37,6 +37,11 @@ export function buyEstimate(sol: number, token: Priced | null): string | null {
   return `≈ ${qty(out)} ${token.symbol}${token.price_usd ? ` · ${usd(out * token.price_usd)}` : ""}`;
 }
 
+/** Spot buy in USD: "≈ 1.2M BONK" for `dollars` spent. */
+export function usdBuyEstimate(dollars: number, token: Priced | null): string | null {
+  return token?.price_usd ? `≈ ${qty(dollars / token.price_usd)} ${token.symbol}` : null;
+}
+
 /** Spot sell: "≈ 0.07 SOL · $5.80" for `amount` tokens. */
 export function sellEstimate(amount: number, token: Priced | null): string | null {
   if (!token?.price_sol) return null;

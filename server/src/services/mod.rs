@@ -1,4 +1,5 @@
 pub mod account;
+pub mod account_replies;
 pub mod activity;
 pub mod bot;
 pub mod cache;
@@ -6,6 +7,7 @@ pub mod fees;
 pub mod holdings;
 pub mod intent;
 pub mod keys;
+pub mod orders;
 pub mod perps;
 pub mod portfolio;
 pub mod preview;

@@ -4,7 +4,7 @@ import { CopyButton } from "./copy-button";
 const COMMENT = /\s+#\s.*$/;
 const SPACES = /(\s+)/;
 const OPTION = /^(lim|tp|sl|mc|slip|ts)[\d<+\-.]|^(pac|phx|pacifica|phoenix)$/i;
-const NUMBER = /^[$+\-]?\d[\d.,]*[%xkmb]?$|^\$</i;
+const NUMBER = /^[$+\-]?\d[\d.,]*[%xkmbhd]?$|^\$</i;
 const VERB = /^[a-z|]{1,3}$/i;
 const PLACEHOLDER = /^[<[…]/;
 

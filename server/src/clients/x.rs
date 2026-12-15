@@ -35,6 +35,22 @@ pub struct Tweet {
     pub text: String,
     pub author_id: Option<String>,
     pub created_at: Option<String>,
+    #[serde(default)]
+    pub referenced_tweets: Vec<ReferencedTweet>,
+}
+
+impl Tweet {
+    /// The post this one replies to.
+    pub fn replied_to(&self) -> Option<&str> {
+        self.referenced_tweets.iter().find(|r| r.kind == "replied_to").map(|r| r.id.as_str())
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ReferencedTweet {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: String,
 }
 
 #[derive(Deserialize)]
@@ -171,6 +187,18 @@ impl XClient {
 
     /// Posts `text` as the bot, replying to `in_reply_to`. Replies must not contain URLs:
     /// X bills posts with links at a much higher rate.
+    /// One post with its author and the post it replies to.
+    pub async fn tweet(&self, token: &str, id: &str) -> Result<Tweet> {
+        let res = self
+            .http
+            .get(format!("{API_URL}/tweets/{id}"))
+            .query(&[("tweet.fields", "author_id,created_at,referenced_tweets")])
+            .bearer_auth(token)
+            .send()
+            .await?;
+        Ok(parse::<Data<Tweet>>(res).await?.data)
+    }
+
     pub async fn reply(&self, user_token: &str, in_reply_to: &str, text: &str) -> Result<String> {
         let body = json!({ "text": text, "reply": { "in_reply_to_tweet_id": in_reply_to } });
         let res = self

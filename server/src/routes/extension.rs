@@ -154,6 +154,7 @@ pub async fn copyable(
                 let product = match intent {
                     Intent::Spot(_) => Product::Spot,
                     Intent::Perp(_) => Product::Perp,
+                    _ => return None,
                 };
                 Some(Copyable { reply_tweet_id, command: intent::to_command(&intent), product })
             })

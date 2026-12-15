@@ -9,6 +9,12 @@ export const ago = (iso: string, now = Date.now()) => {
   return s < 3600 ? `${Math.max(1, Math.floor(s / 60))}m` : s < 86_400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86_400)}d`;
 };
 
+/** "in 3m", "in 5h", "in 2d" until an ISO time; "now" once it's (about) passed. */
+export const until = (iso: string, now = Date.now()) => {
+  const s = (new Date(iso).getTime() - now) / 1000;
+  return s <= 30 ? "now" : `in ${s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86_400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86_400)}d`}`;
+};
+
 export const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 export const shortAddress = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;

@@ -1,5 +1,6 @@
 pub mod bot_state;
 pub mod follows;
+pub mod orders;
 pub mod perps;
 pub mod posts;
 pub mod rules;

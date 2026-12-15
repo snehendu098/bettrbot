@@ -39,6 +39,9 @@ pub enum SpotError {
     AlreadyTraded,
     #[error("couldn't find {0} on Solana")]
     TokenNotFound(String),
+    /// `this` resolves only in a reply to a post naming exactly one token.
+    #[error("{0}")]
+    NoParentToken(String),
     #[error("blocked")]
     Blocked {
         symbol: String,
@@ -129,7 +132,14 @@ pub async fn quote(
 
     let amount = match intent.amount {
         SpotAmount::Units(units) => input_amount(intent.side, units, market.info.decimals),
-        SpotAmount::Percent(percent) => share_of(state.rpc.token_balance(taker, &mint).await?, percent),
+        SpotAmount::Usd(usd) if !market.sol_usd.is_zero() => {
+            input_amount(Side::Buy, (usd / market.sol_usd).round_dp(9), market.info.decimals)
+        }
+        SpotAmount::Usd(_) => None,
+        SpotAmount::Percent(percent) => match state.rpc.token_balance(taker, &mint).await? {
+            0 => return Err(SpotError::InsufficientTokens),
+            held => share_of(held, percent),
+        },
     }
     .ok_or(SpotError::BadAmount)?;
     let (input_mint, output_mint) = match intent.side {
@@ -141,7 +151,8 @@ pub async fn quote(
         output_mint,
         amount,
         taker,
-        slippage_bps: preset.slippage_bps(),
+        // A requested slippage can tighten the preset's, never loosen it.
+        slippage_bps: intent.options.slippage_bps.map_or(preset.slippage_bps(), |bps| bps.min(preset.slippage_bps())),
         dexes: &[],
     };
     let quotes = routing::quote_all(&state.jupiter, &params).await;
@@ -265,15 +276,17 @@ fn is_sol(token: &TokenRef) -> bool {
     match token {
         TokenRef::Symbol(symbol) => symbol.eq_ignore_ascii_case("SOL") || symbol.eq_ignore_ascii_case("WSOL"),
         TokenRef::Mint(mint) => mint == WSOL_MINT,
+        TokenRef::Parent => false,
     }
 }
 
-async fn resolve_mint(state: &AppState, token: &TokenRef) -> Result<String, SpotError> {
+pub(crate) async fn resolve_mint(state: &AppState, token: &TokenRef) -> Result<String, SpotError> {
     if is_sol(token) {
         return Err(SpotError::TokenIsSol);
     }
     match token {
         TokenRef::Mint(mint) => Ok(mint.clone()),
+        TokenRef::Parent => Err(SpotError::NoParentToken("`this` works only as a reply to a post that names one token".into())),
         TokenRef::Symbol(symbol) => state
             .coingecko
             .find_tokens_by_symbol(symbol)

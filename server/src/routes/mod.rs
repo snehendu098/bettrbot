@@ -7,6 +7,7 @@ mod market;
 mod rpc;
 mod trade;
 mod follows;
+mod orders;
 mod perps;
 mod posts;
 mod webhook;
@@ -66,6 +67,9 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/wallets/{address}/pnl", get(live::wallet_pnl))
         .route("/follows", get(follows::list).post(follows::add))
         .route("/follows/{address}", axum::routing::delete(follows::remove))
+        .route("/orders", get(orders::list))
+        .route("/orders/{id}", axum::routing::delete(orders::cancel))
+        .route("/dca/{id}", axum::routing::delete(orders::stop_dca))
         .route("/rpc", post(rpc::proxy))
         .route("/preview", post(extension::preview))
         .route("/trade", post(trade::trade))

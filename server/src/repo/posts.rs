@@ -31,6 +31,7 @@ pub struct ClaimedPost {
     pub tweet_id: String,
     pub user_id: Uuid,
     pub text: String,
+    pub parent_tweet_id: Option<String>,
 }
 
 pub struct NewPost<'a> {
@@ -38,12 +39,13 @@ pub struct NewPost<'a> {
     pub user_id: Uuid,
     pub text: &'a str,
     pub tweeted_at: Option<DateTime<Utc>>,
+    pub parent_tweet_id: Option<&'a str>,
 }
 
 /// Returns `None` when the tweet was already stored.
 pub async fn insert(db: impl PgExecutor<'_>, post: &NewPost<'_>) -> sqlx::Result<Option<Uuid>> {
     sqlx::query_scalar(
-        "INSERT INTO posts (tweet_id, user_id, text, tweeted_at) VALUES ($1, $2, $3, $4)
+        "INSERT INTO posts (tweet_id, user_id, text, tweeted_at, parent_tweet_id) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (tweet_id) DO NOTHING
          RETURNING id",
     )
@@ -51,6 +53,7 @@ pub async fn insert(db: impl PgExecutor<'_>, post: &NewPost<'_>) -> sqlx::Result
     .bind(post.user_id)
     .bind(post.text)
     .bind(post.tweeted_at)
+    .bind(post.parent_tweet_id)
     .fetch_optional(db)
     .await
 }
@@ -86,7 +89,7 @@ pub async fn claim(
          WHERE id = $1
            AND (status = 'received'
                 OR (status = 'processing' AND updated_at < now() - make_interval(secs => $2)))
-         RETURNING id, tweet_id, user_id, text",
+         RETURNING id, tweet_id, user_id, text, parent_tweet_id",
     )
     .bind(post_id)
     .bind(lease_secs as f64)
@@ -137,6 +140,32 @@ pub async fn set_reply_tweet_id(db: impl PgExecutor<'_>, post_id: Uuid, reply_tw
 
 /// (reply tweet id, command text) for receipts of trades that went through, or dry runs of
 /// them, so others can copy them.
+/// An executed bettr trade, found by its command post or by the bot's receipt reply.
+pub struct CopySource {
+    pub text: String,
+    pub username: Option<String>,
+}
+
+pub async fn copy_source(db: impl PgExecutor<'_>, tweet_id: &str) -> sqlx::Result<Option<CopySource>> {
+    sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT p.text, u.x_username FROM posts p JOIN users u ON u.id = p.user_id
+         WHERE (p.tweet_id = $1 OR p.reply_tweet_id = $1) AND p.status = 'executed'",
+    )
+    .bind(tweet_id)
+    .fetch_optional(db)
+    .await
+    .map(|row| row.map(|(text, username)| CopySource { text, username }))
+}
+
+pub async fn set_parent_tweet_id(db: impl PgExecutor<'_>, post_id: Uuid, parent: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE posts SET parent_tweet_id = $2 WHERE id = $1")
+        .bind(post_id)
+        .bind(parent)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 pub async fn copyable(db: impl PgExecutor<'_>, reply_tweet_ids: &[String]) -> sqlx::Result<Vec<(String, String)>> {
     sqlx::query_as(
         "SELECT reply_tweet_id, text FROM posts
@@ -145,4 +174,8 @@ pub async fn copyable(db: impl PgExecutor<'_>, reply_tweet_ids: &[String]) -> sq
     .bind(reply_tweet_ids)
     .fetch_all(db)
     .await
+}
+
+pub async fn tweet_id(db: impl PgExecutor<'_>, post_id: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT tweet_id FROM posts WHERE id = $1").bind(post_id).fetch_optional(db).await
 }

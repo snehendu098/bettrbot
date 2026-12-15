@@ -151,7 +151,15 @@ fn to_units(raw: Decimal, decimals: u8) -> Decimal {
     (raw / Decimal::from(10u64.pow(decimals.into()))).normalize()
 }
 
-fn clip(text: String) -> String {
+/// Adds a sentence before the attribution line.
+pub fn with_note(reply: &str, note: &str) -> String {
+    match reply.rsplit_once('\n') {
+        Some((body, last)) if last == ATTRIBUTION => clip(format!("{body} {note}\n{ATTRIBUTION}")),
+        _ => clip(format!("{reply} {note}")),
+    }
+}
+
+pub fn clip(text: String) -> String {
     clip_to(text, MAX_CHARS)
 }
 
@@ -211,7 +219,7 @@ mod tests {
     #[test]
     fn perp_management_replies_say_what_happened() {
         use crate::services::intent::Exits;
-        let exits = Exits { take_profit: Some(Decimal::from(60)), stop_loss: Some(Decimal::from(52)) };
+        let exits = Exits { take_profit: Some(crate::services::intent::ExitPrice::At(Decimal::from(60))), stop_loss: Some(crate::services::intent::ExitPrice::At(Decimal::from(52))) };
         let cases = [
             (PerpAction::Close { percent: Decimal::from(50) }, "Closed 50% (0.09 $SOL long) on Phoenix."),
             (PerpAction::Close { percent: Decimal::ONE_HUNDRED }, "Closed 0.09 $SOL long on Phoenix."),
@@ -233,6 +241,7 @@ mod tests {
             leverage: 3,
             limit: Some(Decimal::from(50)),
             exits: Default::default(),
+            trail_pct: None,
         };
         let text = perp_receipt(&perp_receipt_for(action, true));
         assert!(text.starts_with("Placed a limit long for 0.09 $SOL at $50 on Phoenix, 3x on $5 margin."), "{text}");

@@ -13,6 +13,7 @@ import {
   qty,
   sellEstimate,
   usd,
+  usdBuyEstimate,
 } from "./estimate";
 import { amountOf, type Command, type Context, LEVERAGES, TEMPLATES } from "./parse";
 import type { Holdings, PerpMarket, Token } from "./types";
@@ -35,7 +36,7 @@ export type Item = {
 /** Dropdown header: what's listed, or what to enter next. */
 export function slotLabel(ctx: Exclude<Context, { kind: "hint" }>): string {
   if (ctx.kind === "amount")
-    return { buy: "Enter amount in SOL", sell: `Enter ${ctx.subject.toUpperCase()} to sell`, margin: "Enter margin in USD" }[ctx.slot];
+    return { buy: "Enter SOL, or $ for USD", sell: `Enter ${ctx.subject.toUpperCase()} to sell`, margin: "Enter margin in USD" }[ctx.slot];
   return { template: "commands", token: "tokens", perp: "perp markets", leverage: "Pick leverage" }[ctx.kind];
 }
 
@@ -146,9 +147,12 @@ export async function suggest(ctx: Exclude<Context, { kind: "hint" }>): Promise<
     case "token": {
       const list = await searchTokens(ctx.q);
       if (typeof list === "string") return list;
+      const self: Item[] = "this".startsWith(ctx.q.toLowerCase())
+        ? [{ id: "this", title: "this", subtitle: "The token in the post you’re replying to", text: "this " }]
+        : [];
       // The bot trades the FIRST match for a symbol; for any other match insert the mint so the trade is exact.
       const seen = new Set<string>();
-      return list.map((t) => {
+      return [...self, ...list.map((t) => {
         const sym = t.symbol.toUpperCase();
         const first = !seen.has(sym);
         seen.add(sym);
@@ -160,7 +164,7 @@ export async function suggest(ctx: Exclude<Context, { kind: "hint" }>): Promise<
           right: muted(`${t.price_usd ? `${usd(t.price_usd)} · ` : ""}${usd(t.liquidity_usd)} liq`),
           text: `${first ? t.symbol : t.mint} `,
         };
-      });
+      })];
     }
 
     case "perp": {
@@ -213,7 +217,16 @@ async function amountItems(ctx: Extract<Context, { kind: "amount" }>): Promise<I
     return [{ id: "sol", title: "SOL is what you trade with", subtitle: "Pick another token, e.g. BONK", text: "", disabled: true }];
   switch (ctx.slot) {
     case "buy": {
-      const t = await tokenFor(ctx.subject);
+      const t = ctx.subject.toLowerCase() === "this" ? null : await tokenFor(ctx.subject);
+      if (ctx.q.trim().startsWith("$")) {
+        const typed = amountOf(ctx.q);
+        return (typed !== null ? [typed] : [5, 10, 25]).map((d) => ({
+          id: `u:${d}`,
+          title: `${usd(d)} of ${t?.symbol ?? subject}`,
+          subtitle: usdBuyEstimate(d, t) ?? undefined,
+          text: `${typed !== null ? ctx.q.trim() : `$${d}`} `,
+        }));
+      }
       return amounts(ctx.q, [0.01, 0.05, 0.1, 0.25], String).map(({ n, text }) => ({
         id: `a:${text}`,
         title: `${qty(n)} SOL`,
@@ -226,7 +239,7 @@ async function amountItems(ctx: Extract<Context, { kind: "amount" }>): Promise<I
       if (typeof h === "string") return h;
       if (!h) return [{ id: "none", title: `You don’t hold ${subject}`, text: "", disabled: true }];
       const sym = h.symbol;
-      const typed = amountOf(ctx.q);
+      const typed = ctx.q.startsWith("$") ? null : amountOf(ctx.q);
       const rows: Item[] = [];
       if (typed !== null) {
         const over = typed > h.balance;
@@ -238,9 +251,9 @@ async function amountItems(ctx: Extract<Context, { kind: "amount" }>): Promise<I
           text: `${ctx.q.trim()} `,
         });
       }
-      for (const [label, f] of [["25%", 0.25], ["50%", 0.5], ["Max", 1]] as const) {
+      for (const [label, f] of [["25%", 0.25], ["50%", 0.5], ["All", 1]] as const) {
         const n = Number(amountText(h.balance * f, h.decimals));
-        if (n > 0) rows.push({ id: `p:${label}`, title: `${label} · ${qty(n)} ${sym}`, subtitle: sellEstimate(n, h.priced) ?? undefined, text: `${amountText(n, h.decimals)} ` });
+        if (n > 0) rows.push({ id: `p:${label}`, title: `${label} · ${qty(n)} ${sym}`, subtitle: sellEstimate(n, h.priced) ?? undefined, text: f === 1 ? "all " : `${label} ` });
       }
       return rows;
     }
@@ -256,16 +269,20 @@ export type Estimate = { text: string; warn?: string };
 export async function estimateCommand(cmd: Command): Promise<Estimate | null> {
   switch (cmd.kind) {
     case "spot": {
-      if (isSol(cmd.subject)) return null; // the server's reply explains
+      // `this` comes from the replied-to post and waiting orders fill later: the server's reply explains both.
+      if (isSol(cmd.subject) || cmd.subject === "this" || cmd.waits) return null;
+      const { unit, value } = cmd.amount;
       if (cmd.verb === "b") {
-        const e = buyEstimate(cmd.amount, await tokenFor(cmd.subject));
-        return e ? { text: `${qty(cmd.amount)} SOL ${e}` } : null;
+        const t = await tokenFor(cmd.subject);
+        const e = unit === "usd" ? usdBuyEstimate(value, t) : buyEstimate(value, t);
+        return e ? { text: `${unit === "usd" ? usd(value) : `${qty(value)} SOL`} ${e}` } : null;
       }
       const h = await holdingOf(cmd.subject);
       if (typeof h === "string") return null;
       if (!h) return { text: "", warn: `You don’t hold ${cmd.subject.toUpperCase()}` };
-      const e = sellEstimate(cmd.amount, h.priced);
-      return { text: `${qty(cmd.amount)} ${h.symbol}${e ? ` ${e}` : ""}`, warn: cmd.amount > h.balance ? `More than you hold (${qty(h.balance)})` : undefined };
+      const n = unit === "pct" ? (h.balance * value) / 100 : value;
+      const e = sellEstimate(n, h.priced);
+      return { text: `${qty(n)} ${h.symbol}${e ? ` ${e}` : ""}`, warn: n > h.balance ? `More than you hold (${qty(h.balance)})` : undefined };
     }
     case "perp": {
       const list = await loadPerps();

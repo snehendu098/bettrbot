@@ -32,9 +32,11 @@ bettr closes that gap. The post *is* the order. A safety layer built on CoinGeck
 
 | | Command | Venues |
 |---|---|---|
-| **Spot** | `s b <token> <sol>` buy · `s s <token> <qty>\|<n>%` sell | Best route across Jupiter, Meteora, Orca, Raydium, PumpSwap |
-| **Perps** | `p l\|s <coin> $<margin> <lev>x [lim<price>] [tp<price>] [sl<price>] [pac\|phx]` open · `p c <coin> [<n>%]` close · `p x <coin>` cancel orders · `p t <coin> tp<price> sl<price>` set TP/SL | Phoenix, Pacifica (best price picked automatically) |
-| **Copy** | Reply to any bettr trade with the same command, one click in the extension, or follow any wallet in the web app and copy its swaps | — |
+| **Spot** | `s b <token> <sol>\|$<usd>` buy · `s s <token> <qty>\|<n>%\|all` sell · options `slip<n>%`, and on buys `lim<price>` / `mc<cap>` (wait for a price or market cap), `tp<price>` `sl<price>` (exits on what you bought) · `s x <token>` cancel waiting orders · `this` as the token = the one named in the post you reply to | Best route across Jupiter, Meteora, Orca, Raydium, PumpSwap |
+| **Perps** | `p l\|s <coin> $<margin> <lev>x [lim<price>] [tp<price>\|tp+<n>%] [sl<price>\|sl-<n>%] [ts<n>%] [pac\|phx]` open (`ts` = trailing stop) · `p c <coin> [<n>%]` close · `p x <coin>` cancel orders · `p t <coin> tp… sl…` set TP/SL | Phoenix, Pacifica (best price picked automatically) |
+| **DCA** | `d b <token> <sol total> <buys> <every>` (e.g. `d b BONK 1 4 1h`, first buy now) · `d x <token>` stop | Spot routing |
+| **Account** | `bal` · `pos` · `pnl` · `orders` · `help` (read-only replies) | — |
+| **Copy** | Reply `copy`, `copy 0.5x` or `copy $5` to any bettr trade, one click in the extension, or follow any wallet in the web app and copy its swaps | — |
 
 - **Self custody.** Each user gets their own embedded Solana wallet (Privy). The bot signs only through a scoped key-quorum signer, and only within the user's rules.
 - **Spending limits.** Caps per trade and per day, in SOL.
@@ -74,6 +76,7 @@ CoinGecko is the data layer for every decision bettr makes. All calls go through
 | Volatility: the liquidation distance must cover N typical daily moves | `/coins/{id}/market_chart` (daily closes) | [`services/perps/risk.rs`](server/src/services/perps/risk.rs) |
 | SOL/USD for fees, USD margins and portfolio value | `/simple/price` | [`services/fees.rs`](server/src/services/fees.rs), [`services/holdings.rs`](server/src/services/holdings.rs) |
 | Cost-basis PnL per token (realized and unrealized) for your wallet and any wallet you follow | `/onchain/wallets/{address}/pnl` | [`services/holdings.rs`](server/src/services/holdings.rs), [`services/wallets.rs`](server/src/services/wallets.rs) |
+| Waiting orders: limit buys, take-profit / stop-loss checked every 15s; market-cap buys | `/onchain/simple/.../token_price`, `/onchain/networks/solana/tokens/{mint}` | [`services/orders.rs`](server/src/services/orders.rs) |
 | A wallet's latest swaps, to follow and copy them | `/onchain/networks/solana/wallets/{address}/trades` | [`services/wallets.rs`](server/src/services/wallets.rs) |
 
 ### Safety presets

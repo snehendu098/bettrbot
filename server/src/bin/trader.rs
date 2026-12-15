@@ -10,6 +10,8 @@ use tokio::sync::watch;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(15 * 60);
+// ponytail: polls CoinGecko caches; fast perp moves can slip past a trailing stop. Phoenix WS marks if that matters.
+const ORDERS_INTERVAL: Duration = Duration::from_secs(15);
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -31,6 +33,7 @@ async fn main() -> Result<()> {
 
     let sweeper = tokio::spawn(sweep_loop(state.clone(), stop.clone()));
     let snapshots = tokio::spawn(every(SNAPSHOT_INTERVAL, stop.clone(), state.clone(), snapshot_portfolios));
+    let waiting = tokio::spawn(every(ORDERS_INTERVAL, stop.clone(), state.clone(), fire_orders));
     let handler = |event: PostEvent| {
         let state = state.clone();
         async move { trading::handle_post(&state, event).await }
@@ -38,6 +41,7 @@ async fn main() -> Result<()> {
     subscriber.run(handler, stop).await?;
     sweeper.await?;
     snapshots.await?;
+    waiting.await?;
     Ok(())
 }
 
@@ -67,6 +71,13 @@ async fn sweep_loop(state: AppState, mut stop: watch::Receiver<bool>) {
             Ok(count) => tracing::info!(count, "re-published stale posts"),
             Err(error) => tracing::warn!(error = format!("{error:#}"), "sweep failed"),
         }
+    }
+}
+
+/// Waiting orders and DCA buys. One trader runs this; the claim guards make a second safe.
+async fn fire_orders(state: AppState) {
+    if let Err(error) = bettr::services::orders::tick(&state).await {
+        tracing::warn!(error = format!("{error:#}"), "order tick failed");
     }
 }
 

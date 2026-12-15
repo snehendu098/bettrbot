@@ -21,7 +21,7 @@ use crate::repo::perps::{self as repo, NewPerpOrder, OrderOutcome, PerpOrderActi
 use crate::repo::trades::{self, TradeStatus};
 use crate::repo::wallets::Wallet;
 use crate::services::fees;
-use crate::services::intent::{Exits, PerpAction, PerpIntent, PerpSide, PerpVenue};
+use crate::services::intent::{ExitPrice, Exits, PerpAction, PerpIntent, PerpSide, PerpVenue};
 use crate::services::rules::sol_to_lamports;
 use crate::services::spot::safety::{Preset, Verdict};
 use crate::services::spot::{self, SpotError};
@@ -91,6 +91,7 @@ pub struct Receipt {
     pub signature: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct PerpRequest {
     pub user_id: Uuid,
     pub post_id: Option<Uuid>,
@@ -182,6 +183,9 @@ async fn load_coin(state: &AppState, symbol: &str) -> Result<CoinMarket, PerpErr
 
 /// Runs a perp command for a user: checks, order, fee, record.
 pub async fn execute(state: &AppState, request: &PerpRequest) -> Result<Receipt, PerpError> {
+    // Percent exits become prices once the entry is known, so the order and reply carry prices.
+    let mut request = request.clone();
+    let request = &mut request;
     let (rules, wallet) = spot::load_account(state, request.user_id).await?;
     if let Some(post_id) = request.post_id
         && trades::exists_for_post(&state.db, post_id).await?
@@ -193,8 +197,10 @@ pub async fn execute(state: &AppState, request: &PerpRequest) -> Result<Receipt,
     let symbol = &request.intent.symbol;
 
     let (order, quote) = match request.intent.action {
-        PerpAction::Open { margin_usd, limit, exits, .. } => {
+        PerpAction::Open { side, margin_usd, leverage, limit, exits, trail_pct } => {
             let quote = quote(state, &request.intent, &venues, rules.preset).await?;
+            let exits = exits.resolve(limit.unwrap_or(quote.venue_price), side);
+            request.intent.action = PerpAction::Open { side, margin_usd, leverage, limit, exits, trail_pct };
             if !quote.verdict.is_allowed {
                 return Err(PerpError::Blocked { symbol: quote.symbol, reasons: quote.verdict.reasons });
             }
@@ -247,7 +253,7 @@ async fn cancel(
 /// Sets TP/SL on the open position. Free.
 async fn set_exits(
     state: &AppState,
-    request: &PerpRequest,
+    request: &mut PerpRequest,
     venues: &[PerpVenue],
     owner: Pubkey,
     exits: Exits,
@@ -255,6 +261,8 @@ async fn set_exits(
     let symbol = &request.intent.symbol;
     let (venue, position) = open_position(state, symbol, venues, &owner).await?;
     let side = perp_side(position.side);
+    let exits = exits.resolve(Decimal::from_f64(position.entry).unwrap_or_default(), side);
+    request.intent.action = PerpAction::SetExits(exits);
     if request.dry_run || state.config.dry_run {
         let preview = format!("would set{} on the ${symbol} position on {}", exits_text(exits), venue.name());
         return Err(SpotError::DryRun(preview).into());
@@ -286,13 +294,17 @@ fn management_receipt(venue: PerpVenue, request: &PerpRequest, side: PerpSide, s
 
 /// " TP $60, SL $52" for the reply.
 pub fn exits_text(exits: Exits) -> String {
-    let tp = exits.take_profit.map(|p| format!(" TP ${}", p.normalize()));
-    let sl = exits.stop_loss.map(|p| format!(" SL ${}", p.normalize()));
+    let text = |label: &str, sign: &str, exit: ExitPrice| match exit {
+        ExitPrice::At(price) => format!(" {label} ${}", price.normalize()),
+        ExitPrice::Pct(pct) => format!(" {label} {sign}{}%", pct.normalize()),
+    };
+    let tp = exits.take_profit.map(|e| text("TP", "+", e));
+    let sl = exits.stop_loss.map(|e| text("SL", "-", e));
     [tp, sl].into_iter().flatten().collect::<Vec<_>>().join(",")
 }
 
-fn trigger(price: Option<Decimal>) -> Option<TpSl> {
-    price.map(|trigger_price| TpSl { trigger_price, limit_price: None })
+fn trigger(price: Option<ExitPrice>) -> Option<TpSl> {
+    price.and_then(ExitPrice::at).map(|trigger_price| TpSl { trigger_price, limit_price: None })
 }
 
 async fn open_delegate(state: &AppState, user_id: Uuid, venue: PerpVenue) -> Result<KeySigner, PerpError> {
@@ -704,7 +716,7 @@ mod tests {
 
     #[test]
     fn limit_orders_rest_with_exits_attached() {
-        let exits = Exits { take_profit: Some(Decimal::from(70)), stop_loss: Some(Decimal::from(50)) };
+        let exits = Exits { take_profit: Some(crate::services::intent::ExitPrice::At(Decimal::from(70))), stop_loss: Some(crate::services::intent::ExitPrice::At(Decimal::from(50))) };
         let order = PlannedOrder { limit: Some(Decimal::from(55)), exits, ..planned(PerpSide::Long, PerpOrderAction::Open) };
         let request = order.request(Uuid::nil());
         assert_eq!(request.kind, OrderKind::Limit { price: Decimal::from(55), tif: TimeInForce::Gtc });
