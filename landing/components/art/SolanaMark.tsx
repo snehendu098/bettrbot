@@ -1,3 +1,6 @@
+import type { CSSProperties } from "react";
+import m from "./SolanaMark.module.css";
+
 /** Solana mark (three slanted bars) drawn face-on as white slabs with grey depth down-right. */
 export function SolanaMark({ width = 280 }: { width?: number }) {
   // Logo plane 100 x 80: top and bottom bars lean right, the middle one left.
@@ -66,7 +69,12 @@ export function SolanaMark({ width = 280 }: { width?: number }) {
             ];
           });
           return (
-            <g key={i}>
+            <g
+              key={i}
+              className={m.bar}
+              // middle bar leans the other way, so it slides the other way
+              style={{ "--shift": `${i === 1 ? -14 : 14}px`, animationDelay: `${-i * 0.5}s` } as CSSProperties}
+            >
               {sides.map((f, j) => (
                 <polygon key={j} points={pts(f.quad)} fill={f.shade} />
               ))}

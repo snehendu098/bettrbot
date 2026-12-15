@@ -30,6 +30,7 @@ export default function Home() {
         <Markets />
         <Hatch />
         <Stories />
+        <Hatch />
       </main>
       <Footer />
     </div>

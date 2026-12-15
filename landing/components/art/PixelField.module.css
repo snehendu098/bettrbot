@@ -1,0 +1,36 @@
+/* stripe pixels pulse in a wave running left to right */
+.band {
+  animation: wave 3.2s ease-in-out infinite;
+}
+@keyframes wave {
+  0%,
+  100% {
+    opacity: var(--o);
+  }
+  50% {
+    opacity: calc(var(--o) * 0.35);
+  }
+}
+/* loose pixels twinkle on their own clocks */
+.twinkle {
+  animation: twinkle 4s ease-in-out infinite;
+}
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.16;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .band {
+    animation: none;
+    opacity: var(--o);
+  }
+  .twinkle {
+    animation: none;
+    opacity: 0.1;
+  }
+}

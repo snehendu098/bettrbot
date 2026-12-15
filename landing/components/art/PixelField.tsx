@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import type { CSSProperties } from "react";
 import { rng } from "@/lib/rng";
+import m from "./PixelField.module.css";
 
 const PX = 24;
 const COLS = 20;
@@ -25,7 +27,8 @@ export function PixelField({ band, seed }: { band: string; seed: number }) {
             width={PX - 1}
             height={PX - 1}
             fill={band}
-            opacity={0.55 + jitter * 0.3}
+            className={m.band}
+            style={{ "--o": 0.55 + jitter * 0.3, animationDelay: `${(x * 0.12 - 3.2).toFixed(2)}s` } as CSSProperties}
           />,
         );
       } else if (jitter < 0.18) {
@@ -37,7 +40,8 @@ export function PixelField({ band, seed }: { band: string; seed: number }) {
             width={PX - 1}
             height={PX - 1}
             fill={jitter < 0.09 ? "#000" : "#fff"}
-            opacity="0.1"
+            className={m.twinkle}
+            style={{ animationDelay: `${(-r() * 4).toFixed(2)}s` }}
           />,
         );
       }

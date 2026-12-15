@@ -6,3 +6,11 @@ body {
   min-height: 100%;
   background: #fdf6ee;
 }
+
+/* page still scrolls (wheel, keys, touch); only the bar is hidden */
+html {
+  scrollbar-width: none;
+}
+html::-webkit-scrollbar {
+  display: none;
+}

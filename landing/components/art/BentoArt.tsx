@@ -1,4 +1,8 @@
 import { VENUES } from "@/content/venues";
+import m from "./BentoArt.module.css";
+
+/** Stagger for a looping CSS animation; a negative delay starts it mid-cycle so nothing waits on load. */
+const lag = (seconds: number) => ({ animationDelay: `${-seconds}s` });
 
 // Art for the three bento cells, drawn in each cell's own pixel space; the cell places it via className.
 
@@ -20,11 +24,7 @@ export function VenueStack({ className }: { className: string }) {
     { cy: 200, label: "METEORA", logo: VENUES.meteora.logo },
   ];
   return (
-    <svg
-      viewBox="0 0 508 420"
-      className={className}
-      aria-hidden
-    >
+    <svg viewBox="0 0 508 420" className={className} aria-hidden>
       <defs>
         {/* dot screen, like the dotted Solana mark in the markets section */}
         <pattern
@@ -59,7 +59,12 @@ export function VenueStack({ className }: { className: string }) {
           const left = `M${cx - hw},${cy} L${cx},${cy + hh} L${cx},${cy + hh + th} L${cx - hw},${cy + th} Z`;
           const right = `M${cx},${cy + hh} L${cx + hw},${cy} L${cx + hw},${cy + th} L${cx},${cy + hh + th} Z`;
           return (
-            <g key={label} strokeLinejoin="round">
+            <g
+              key={label}
+              strokeLinejoin="round"
+              className={m.float}
+              style={lag(i * 0.6)}
+            >
               <path
                 d={left}
                 fill="rgba(17,17,17,0.35)"
@@ -107,8 +112,8 @@ export function VenueStack({ className }: { className: string }) {
         strokeWidth="1.2"
         strokeLinejoin="round"
       >
-        {layers.map(({ cy, label }) => (
-          <g key={label}>
+        {layers.map(({ cy, label }, i) => (
+          <g key={label} className={m.float} style={lag(i * 0.6)}>
             <path
               d={`M${cx},${cy - hh} L${cx + hw},${cy} L${cx},${cy + hh} L${cx - hw},${cy} Z`}
             />
@@ -119,30 +124,41 @@ export function VenueStack({ className }: { className: string }) {
         ))}
       </g>
       {/* venue logos in white, laid flat on each layer's right face */}
-      {layers.map(({ cy, label, logo }) => (
-        <image
-          key={label}
-          href={logo}
-          transform={onFace(hw, -hh, cx + 70, cy + hh - 3)}
-          x="0"
-          y="-24"
-          width="24"
-          height="24"
-          filter="url(#logo-mono)"
-          opacity="0.5"
-        />
+      {layers.map(({ cy, label, logo }, i) => (
+        <g key={label} className={m.float} style={lag(i * 0.6)}>
+          <image
+            href={logo}
+            transform={onFace(hw, -hh, cx + 70, cy + hh - 3)}
+            x="0"
+            y="-24"
+            width="24"
+            height="24"
+            filter="url(#logo-mono)"
+            opacity="0.5"
+          />
+        </g>
       ))}
       {/* chevrons streaming into the stack on the bottom layer's left face */}
-      <text
-        transform={onFace(hw, hh, cx - hw + 22, 300 + th - 2)}
-        fontFamily="var(--font-mono), monospace"
-        fontSize="20"
-        fontWeight="700"
-        letterSpacing="4"
-        fill="#111"
-      >
-        {"› › › › › › ›"}
-      </text>
+      <g className={m.float}>
+        <text
+          transform={onFace(hw, hh, cx - hw + 22, 300 + th - 2)}
+          fontFamily="var(--font-mono), monospace"
+          fontSize="20"
+          fontWeight="700"
+          letterSpacing="4"
+          fill="#111"
+        >
+          {Array.from({ length: 7 }, (_, k) => (
+            <tspan
+              key={k}
+              className={m.chevron}
+              style={{ animationDelay: `${k * 0.2}s` }}
+            >
+              {k ? " ›" : "›"}
+            </tspan>
+          ))}
+        </text>
+      </g>
     </svg>
   );
 }
@@ -192,7 +208,11 @@ export function OrderPanels({ className }: { className: string }) {
     <svg viewBox="0 0 508 280" className={className} aria-hidden>
       <DotDefs id="orders" w={508} h={280} />
       {panels.map(({ x, y, tab }, i) => (
-        <g key={tab}>
+        <g
+          key={tab}
+          className={m.panel}
+          style={{ animationDelay: `${(2 - i) * 0.75}s` }}
+        >
           {/* dotted faces; the solid base keeps the panels behind from showing through */}
           <g transform={at(x, y)}>
             <rect
@@ -231,6 +251,16 @@ export function OrderPanels({ className }: { className: string }) {
                     fill="#fff"
                   />
                 ))}
+              {i === 2 && (
+                <rect
+                  className={m.scan}
+                  x="0"
+                  y="30"
+                  width="180"
+                  height="3"
+                  fill="#fff"
+                />
+              )}
             </g>
           </g>
           {/* crisp edges and tab label */}
@@ -238,6 +268,8 @@ export function OrderPanels({ className }: { className: string }) {
             <rect x="0" y="22" width="180" height="240" />
             <rect x="0" y="0" width="92" height="22" />
             <text
+              className={m.tab}
+              style={{ animationDelay: `${(2 - i) * 0.75}s` }}
               x="8"
               y="15"
               fontFamily="var(--font-mono), monospace"
@@ -270,7 +302,12 @@ export function VenueHexes({ className }: { className: string }) {
         const top = `M${x - 33},${y} L${x - 16},${y - 19} L${x + 16},${y - 19} L${x + 33},${y} L${x + 16},${y + 19} L${x - 16},${y + 19} Z`;
         const side = `M${x - 33},${y} L${x - 16},${y + 19} L${x + 16},${y + 19} L${x + 33},${y} L${x + 33},${y + 12} L${x + 16},${y + 31} L${x - 16},${y + 31} L${x - 33},${y + 12} Z`;
         return (
-          <g key={`${x}-${y}`} strokeLinejoin="round">
+          <g
+            key={`${x}-${y}`}
+            strokeLinejoin="round"
+            className={m.hex}
+            style={lag((((x - y) / 120) % 3.6 + 3.6) % 3.6)}
+          >
             <g mask="url(#hexes-mask)" opacity="0.6">
               <path d={side} fill="rgba(255,255,255,0.4)" />
               <path d={top} fill="rgba(255,255,255,0.9)" />

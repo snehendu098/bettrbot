@@ -1,0 +1,18 @@
+/* bars slide sideways in turn, like the mark being dealt out */
+.bar {
+  animation: slide 5.4s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+}
+@keyframes slide {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(var(--shift));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    animation: none;
+  }
+}

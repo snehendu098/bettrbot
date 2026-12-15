@@ -3,6 +3,7 @@ import { APP_URL, BOT_HANDLE, docs } from "@/content/links";
 import { VENUES } from "@/content/venues";
 import { external } from "@/lib/external";
 import shared from "@/styles/shared.module.css";
+import Topography from "../Topography";
 import { VenueLink } from "../ui/VenueLink";
 import s from "./Hero.module.css";
 
@@ -12,6 +13,9 @@ export function Hero() {
   return (
     <>
       <section className={s.hero}>
+        <div className={s.backdrop} aria-hidden>
+          <Topography color="#8a8a8a" lineCount={22} lineWidth={1.2} elevation={1} foreground={0.2} tilt={32} speed={0.25} glow={0.6} depthOfField={0.4} fog={0.35} opacity={0.55} hoverEffect="lift" clickEffect="pulse" />
+        </div>
         <div className={s.text}>
           <h1 className={`${s.h1} ${shared.center}`}>
             Trade on Solana from

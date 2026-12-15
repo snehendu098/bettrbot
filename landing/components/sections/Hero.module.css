@@ -1,9 +1,22 @@
 /* hero: the app screenshot sits in flow under the copy */
 .hero {
   composes: section from "@/styles/shared.module.css";
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   padding-bottom: 56px;
 }
+/* animated contour map behind the copy; fades out before the screenshot */
+.backdrop {
+  position: absolute;
+  inset: 0 0 35% 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.5;
+  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+}
 .text {
+  position: relative;
   padding-top: 70px;
   display: flex;
   flex-direction: column;
