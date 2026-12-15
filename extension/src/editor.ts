@@ -64,17 +64,23 @@ export function replaceText(editor: Editor, start: number, end: number, text: st
   document.execCommand("insertText", false, text);
 }
 
-/** Where to float our panels: suggestions under the text, the preview under the composer toolbar. */
+// X's composer chrome: the toolbar row (media/emoji/…) and the Post / Reply button.
+const CHROME = '[data-testid="toolBar"], [data-testid="tweetButtonInline"], [data-testid="tweetButton"]';
+
+/**
+ * Where to float our panels so they never cover the composer's toolbar or Post button: `floor` is
+ * the bottom of the composer's chrome, `top` its top edge (to flip above when there's no room below).
+ */
 export function anchors(editor: Editor) {
   const text = editor.getBoundingClientRect();
-  // Walk up to the composer that holds X's toolbar (media/emoji/Post) so the preview never covers it.
-  let composer: Element | null = editor;
-  let toolbar: Element | null = null;
-  for (let i = 0; composer && i < 14 && !toolbar; i++) {
-    composer = composer.parentElement;
-    toolbar = composer?.querySelector('[data-testid="toolBar"]') ?? null;
-  }
-  const below = toolbar?.getBoundingClientRect() ?? text;
-  const width = Math.max(320, Math.min(composer?.getBoundingClientRect().width ?? text.width, 560));
-  return { text, toolbar: below, width };
+  // The nearest ancestor holding the chrome is this composer (inline, modal or reply); no depth cap.
+  let composer: Element | null = editor.parentElement;
+  while (composer && composer !== document.body && !composer.querySelector(CHROME)) composer = composer.parentElement;
+  const found = composer && composer !== document.body ? composer : null;
+  const chrome = found ? [...found.querySelectorAll(CHROME)].map((el) => el.getBoundingClientRect()) : [];
+  // ponytail: no chrome found (X renamed test ids) → assume one toolbar row (~56px) under the text.
+  const floor = chrome.length ? Math.max(text.bottom, ...chrome.map((r) => r.bottom)) : text.bottom + 56;
+  const box = found?.getBoundingClientRect();
+  const width = Math.max(320, Math.min(box?.width ?? text.width, 560));
+  return { text, floor, top: Math.min(text.top, box?.top ?? text.top), left: box?.left ?? text.left, width };
 }

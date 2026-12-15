@@ -45,6 +45,8 @@ export function slotLabel(ctx: Exclude<Context, { kind: "hint" }>): string {
 }
 
 const SOL_MINT = "So11111111111111111111111111111111111111112";
+/** SOL is what spot trades are paid in, never the token traded (the server refuses it). */
+const isSol = (subject: string) => subject === SOL_MINT || ["SOL", "WSOL"].includes(subject.toUpperCase());
 
 // ---- Lookups, cached for the page session (prices come from the earlier search) ----
 
@@ -77,7 +79,7 @@ const loadHoldings = () => {
 async function searchTokens(q: string): Promise<Token[] | CallError> {
   const r = await call<Token[]>(`/tokens/search?q=${encodeURIComponent(q)}`);
   if (!r.ok) return r.error;
-  const list = Array.isArray(r.data) ? r.data.slice(0, 8) : [];
+  const list = (Array.isArray(r.data) ? r.data : []).filter((t) => t.mint !== SOL_MINT).slice(0, 8);
   const seen = new Set<string>();
   for (const t of list) {
     tokens.set(t.mint, t);
@@ -243,6 +245,8 @@ export async function suggest(ctx: Exclude<Context, { kind: "hint" }>): Promise<
 
 async function amountItems(ctx: Extract<Context, { kind: "amount" }>): Promise<Item[] | CallError> {
   const subject = ctx.subject.toUpperCase();
+  if ((ctx.slot === "buy" || ctx.slot === "sell") && isSol(ctx.subject))
+    return [{ id: "sol", title: "SOL is what you trade with", subtitle: "Pick another token, e.g. BONK", text: "", disabled: true }];
   switch (ctx.slot) {
     case "buy": {
       const t = await tokenFor(ctx.subject);
@@ -302,6 +306,7 @@ export type Estimate = { text: string; warn?: string };
 export async function estimateCommand(cmd: Command): Promise<Estimate | null> {
   switch (cmd.kind) {
     case "spot": {
+      if (isSol(cmd.subject)) return null; // the server's reply explains
       if (cmd.verb === "b") {
         const e = buyEstimate(cmd.amount, await tokenFor(cmd.subject));
         return e ? { text: `${qty(cmd.amount)} SOL ${e}` } : null;

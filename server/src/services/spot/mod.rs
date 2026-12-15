@@ -46,6 +46,8 @@ pub enum SpotError {
     },
     #[error("amount is too large")]
     BadAmount,
+    #[error("SOL is what you trade with. Pick another token, e.g. s b BONK 0.1")]
+    TokenIsSol,
     #[error("no route found for this trade")]
     NoRoute,
     #[error("price is {0}% away from the Coingecko price")]
@@ -254,7 +256,17 @@ async fn settle(
     })
 }
 
+fn is_sol(token: &TokenRef) -> bool {
+    match token {
+        TokenRef::Symbol(symbol) => symbol.eq_ignore_ascii_case("SOL") || symbol.eq_ignore_ascii_case("WSOL"),
+        TokenRef::Mint(mint) => mint == WSOL_MINT,
+    }
+}
+
 async fn resolve_mint(state: &AppState, token: &TokenRef) -> Result<String, SpotError> {
+    if is_sol(token) {
+        return Err(SpotError::TokenIsSol);
+    }
     match token {
         TokenRef::Mint(mint) => Ok(mint.clone()),
         TokenRef::Symbol(symbol) => state
@@ -392,6 +404,15 @@ fn new_trade<'a>(request: &SpotRequest, quote: &'a Quote) -> NewTrade<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sol_itself_is_not_tradable() {
+        use super::*;
+        assert!(is_sol(&TokenRef::Symbol("sol".into())));
+        assert!(is_sol(&TokenRef::Symbol("WSOL".into())));
+        assert!(is_sol(&TokenRef::Mint(WSOL_MINT.into())));
+        assert!(!is_sol(&TokenRef::Symbol("BONK".into())));
+    }
+
     use super::*;
 
     #[test]

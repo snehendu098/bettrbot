@@ -43,11 +43,11 @@ export function Skeleton({ className, ...props }: ComponentProps<"div">) {
 }
 
 export function Command({ className, ...props }: ComponentProps<typeof Cmdk>) {
-  return <Cmdk className={cn("flex w-full flex-col overflow-hidden text-[15px]", className)} {...props} />;
+  return <Cmdk className={cn("flex min-h-0 w-full flex-col overflow-hidden text-[15px]", className)} {...props} />;
 }
 
 export function CommandList({ className, ...props }: ComponentProps<typeof Cmdk.List>) {
-  return <Cmdk.List className={cn("max-h-80 scroll-py-1 overflow-y-auto overscroll-contain p-1", className)} {...props} />;
+  return <Cmdk.List className={cn("max-h-80 min-h-0 scroll-py-1 overflow-y-auto overscroll-contain p-1", className)} {...props} />;
 }
 
 export function CommandItem({ className, ...props }: ComponentProps<typeof Cmdk.Item>) {
