@@ -45,13 +45,16 @@ type Props = {
   onPickLimit?: (pick: LimitPick) => void;
   /** Last price, to order the limit menu (below → buy first). */
   last?: number;
+  /** Shown before the OHLC values, e.g. "Yes price". */
+  legend?: string;
   className?: string;
 };
 
-export function CandleChart({ source, lines, onMark, onPickLimit, last, className }: Props) {
+export function CandleChart({ source, lines, onMark, onPickLimit, last, legend, className }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [chart, setChart] = useState<Vela | null>(null);
-  const [timeframe, setTimeframe] = useState<Timeframe>("5");
+  const intervals = INTERVALS.filter((i) => !source.intervals || source.intervals.includes(i.interval));
+  const [timeframe, setTimeframe] = useState<Timeframe>(INTERVALS.find((i) => i.interval === (source.initial ?? "5m"))!.timeframe);
   const [menu, setMenu] = useState<{ x: number; y: number; price: number } | null>(null);
   const crosshairPrice = useRef<number | null>(null);
   const { resolvedTheme } = useTheme();
@@ -78,6 +81,7 @@ export function CandleChart({ source, lines, onMark, onPickLimit, last, classNam
         bars: BARS,
         theme: velaTheme(palette, font),
         drawings: { toolbar: false },
+        formatters: { price: (v, ctx) => source.format?.(v) ?? ctx.fallback() },
       });
       const chart = c;
       void chart.data.registerProvider(
@@ -140,7 +144,7 @@ export function CandleChart({ source, lines, onMark, onPickLimit, last, classNam
         {/* Wheel and drag zoom/pan the chart, never the page. */}
         <div ref={containerRef} className={CONTAINER} data-lenis-prevent />
         {!chart && <div className="absolute inset-0 animate-pulse bg-muted" />}
-        <OhlcLegend chart={chart} />
+        <OhlcLegend chart={chart} label={legend} />
         {menu && onPickLimit && (
           <LimitMenu
             at={menu}
@@ -155,7 +159,7 @@ export function CandleChart({ source, lines, onMark, onPickLimit, last, classNam
       </div>
       <div className="flex items-center justify-between gap-2">
         <div className="inline-flex gap-1 rounded-full border bg-card p-1" role="group" aria-label="Candle interval">
-          {INTERVALS.map((i) => (
+          {intervals.map((i) => (
             <button
               key={i.timeframe}
               onClick={() => setTimeframe(i.timeframe)}
@@ -234,7 +238,7 @@ function useHorizontalLines(chart: Vela | null, lines: ChartLine[]) {
 }
 
 /** O H L C of the hovered bar (latest bar off the plot), from Vela's data-window readout. */
-function OhlcLegend({ chart }: { chart: Vela | null }) {
+function OhlcLegend({ chart, label }: { chart: Vela | null; label?: string }) {
   const [readout, setReadout] = useState<DataWindowReadout | null>(null);
   useEffect(() => {
     if (!chart) return;
@@ -251,6 +255,7 @@ function OhlcLegend({ chart }: { chart: Vela | null }) {
   const tone = ohlc.up ? "text-gain" : "text-destructive";
   return (
     <div className="pointer-events-none absolute left-2.5 top-1.5 z-10 flex gap-2 font-mono text-[11px] tabular-nums">
+      {label && <span className="font-sans font-medium text-foreground">{label}</span>}
       {(
         [
           ["O", ohlc.o],

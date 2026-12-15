@@ -8,6 +8,7 @@ import { AssetAvatar } from "@/components/asset-avatar";
 import { CoinGeckoAttribution } from "@/components/coingecko";
 import { ConfirmTrade, type TradeIntent } from "@/components/confirm-trade";
 import { baseSymbol, PerpSheet, type PerpSheetTarget } from "@/components/perp-sheet";
+import { PredictionSheet, predictTitle } from "@/components/prediction-sheet";
 import { TokenSheet, type TokenSheetTarget } from "@/components/token-sheet";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
@@ -240,19 +241,21 @@ function PerpsTable({ accounts, onSetupPhoenix, onOpen, logo, limit }: PerpsTabl
   );
 }
 
-function PredictionsTable({ positions: all, limit }: { positions: PredictPosition[]; limit?: number }) {
+type PredictionsTableProps = { positions: PredictPosition[]; limit?: number; onOpen: (p: PredictPosition) => void };
+
+function PredictionsTable({ positions: all, limit, onOpen }: PredictionsTableProps) {
   const positions = all.slice(0, limit);
   if (!positions.length)
     return <Empty title="No prediction positions" hint={<>Tweet <Cmd>@{BOT_USERNAME} m y CODE $5</Cmd> (min $5)</>} />;
   return (
     <Table head={["Market", "Contracts", "Avg / Mark", "Value", "PnL"]}>
       {positions.map((p, i) => (
-        <motion.tr key={`${p.market_id}-${p.outcome}`} {...rowIn(i)} className={td}>
+        <motion.tr key={`${p.market_id}-${p.outcome}`} {...rowIn(i)} {...rowProps(() => onOpen(p), `${predictTitle(p)} details`)}>
           <td className="max-w-md">
             <div className="flex items-center gap-3">
               <AssetAvatar tokens={[]} venue="jupiter_predict" />
               <Name
-                title={p.title ?? `Market ${p.market_id.slice(0, 8)}…`}
+                title={predictTitle(p)}
                 detail={
                   <span className="flex items-center gap-1.5">
                     <span className={cn("font-medium", p.outcome === "yes" ? "text-gain" : "text-destructive")}>
@@ -284,6 +287,7 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
   const [sheet, setSheet] = useState<TokenSheetTarget | null>(null);
   const [perpSheet, setPerpSheet] = useState<PerpSheetTarget | null>(null);
   const [intent, setIntent] = useState<TradeIntent | null>(null);
+  const [predictSheet, setPredictSheet] = useState<PredictPosition | null>(null);
   const [expanded, setExpanded] = useState<Record<Tab, boolean>>({ spot: false, perps: false, predictions: false });
   const limit = expanded[tab] ? undefined : ROW_LIMIT;
   const holdings = useHoldings();
@@ -315,7 +319,7 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
     if (q.error) return <ErrorState what={tab === "spot" ? "balances" : tab} onRetry={q.retry} />;
     if (tab === "spot") return <SpotTable tokens={holdings.data!.tokens} venues={venueUsdc(perps.data ?? [])} onOpen={setSheet} limit={limit} />;
     if (tab === "perps") return <PerpsTable accounts={perps.data!} onSetupPhoenix={onSetupPhoenix} onOpen={openPerp} logo={perpLogo} limit={limit} />;
-    return <PredictionsTable positions={predictions.data!} limit={limit} />;
+    return <PredictionsTable positions={predictions.data!} limit={limit} onOpen={setPredictSheet} />;
   };
 
   return (
@@ -358,6 +362,7 @@ export function Positions({ onSetupPhoenix, onSwap }: { onSetupPhoenix?: () => v
         </motion.div>
       </AnimatePresence>
       <PerpSheet target={perpSheet} accounts={perps.data ?? []} onClose={() => setPerpSheet(null)} onTrade={setIntent} />
+      <PredictionSheet position={predictSheet} onClose={() => setPredictSheet(null)} onTrade={setIntent} />
       <ConfirmTrade intent={intent} onClose={() => setIntent(null)} />
       <TokenSheet
         target={sheet}

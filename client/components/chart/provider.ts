@@ -12,6 +12,12 @@ export type CandleSource = {
   /** Price axis step (e.g. 0.01); undefined lets the chart pick from the zoom. */
   tick?: number;
   history: (interval: CandleInterval, before?: number) => Promise<Candle[]>;
+  /** Intervals this market offers (picker order follows INTERVALS); default all. */
+  intervals?: CandleInterval[];
+  /** Interval shown first; default 5m. */
+  initial?: CandleInterval;
+  /** Price label on the axis, legend and crosshair (e.g. cents); default the chart's own. */
+  format?: (price: number) => string;
   stream?: (interval: CandleInterval, onEvent: (e: StreamEvent) => void, signal: AbortSignal) => Promise<void>;
 };
 

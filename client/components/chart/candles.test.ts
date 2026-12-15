@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 
-import { candleWins, gapFillers, intervalOf, sseMessages, tickBar, toBar } from "./candles";
+import { centsFine } from "@/lib/format";
+
+import { candleWins, gapFillers, intervalOf, noBar, sseMessages, tickBar, toBar } from "./candles";
 
 const MIN = 60_000;
 const bar = (time: number, o: number, h: number, l: number, c: number) => ({ time, open: o, high: h, low: l, close: c, volume: 5 });
@@ -42,4 +44,13 @@ test("sseMessages keeps partial messages and skips keep-alives", () => {
   const { data, rest } = sseMessages('data: {"a":1}\n\n: keep-alive\n\ndata: {"b"');
   expect(data).toEqual(['{"a":1}']);
   expect(rest).toBe('data: {"b"');
+});
+
+test("No price is 1 − Yes, high and low swapped; cents keep sub-cent precision", () => {
+  const no = noBar({ time: 1, open: 0.3, high: 0.4, low: 0.25, close: 0.35, volume: 2 });
+  expect([no.open, no.high, no.low, no.close].map((v) => Number(v.toFixed(6)))).toEqual([0.7, 0.75, 0.6, 0.65]);
+  expect(no.high).toBeGreaterThanOrEqual(no.low);
+  expect(centsFine(0.0075)).toBe("0.75¢");
+  expect(centsFine(0.455)).toBe("45.5¢");
+  expect(centsFine(0.5)).toBe("50¢");
 });

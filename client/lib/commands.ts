@@ -18,6 +18,9 @@ export const perpCancel = (symbol: string) => `p x ${symbol}`;
 /** Null when neither leg is set. */
 export const perpTpsl = (symbol: string, tp?: number, sl?: number) => (tp === undefined && sl === undefined ? null : ["p t", symbol, ...legs(tp, sl)].join(" "));
 
+/** Sells the whole prediction position (the grammar has no partial close). */
+export const predictClose = (code: string) => `m c ${code}`;
+
 /** `token` is a mint (preferred: symbols can be ambiguous) or a symbol. */
 export const spotBuy = (token: string, sol: number) => `s b ${token} ${num(sol)}`;
 export const spotSell = (token: string, amount: number | `${25 | 50 | 100}%`) => `s s ${token} ${typeof amount === "number" ? num(amount) : amount}`;

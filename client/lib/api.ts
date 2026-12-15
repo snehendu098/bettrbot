@@ -307,6 +307,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ usdc }),
     }),
+  /** Yes price (0..1) bars, oldest first. History only: no stream. */
+  predictCandles: (t: GetToken, marketId: string, interval: CandleInterval) =>
+    apiRequest<Candle[]>(t, `/predict/${encodeURIComponent(marketId)}/candles?interval=${interval}`),
   perpCandles: (t: GetToken, venue: PerpVenue, symbol: string, interval: CandleInterval, before?: number) =>
     apiRequest<Candle[]>(
       t,
